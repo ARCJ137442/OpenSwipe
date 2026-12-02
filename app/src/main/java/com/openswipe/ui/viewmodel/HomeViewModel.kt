@@ -25,4 +25,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             app.updateBottomTriggerHeight(dp)
         }
     }
+
+    fun setFeedbackEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            app.updateFeedbackEnabled(enabled)
+        }
+    }
 }

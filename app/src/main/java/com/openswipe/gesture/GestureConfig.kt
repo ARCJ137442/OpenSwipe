@@ -22,6 +22,7 @@ data class GestureConfig(
 
     // 反馈
     val hapticEnabled: Boolean = true,
+    val feedbackEnabled: Boolean = true,
 
     // 长按
     val holdTimeMs: Long = 500L,
@@ -32,5 +33,6 @@ data class GestureConfig(
         val KEY_BOTTOM_ENABLED = booleanPreferencesKey("edge_bottom_enabled")
         val KEY_EDGE_TRIGGER_WIDTH = floatPreferencesKey("edge_trigger_width_dp")
         val KEY_BOTTOM_TRIGGER_HEIGHT = floatPreferencesKey("bottom_trigger_height_dp")
+        val KEY_FEEDBACK_ENABLED = booleanPreferencesKey("edge_feedback_enabled")
     }
 }

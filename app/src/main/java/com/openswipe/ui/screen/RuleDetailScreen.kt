@@ -254,7 +254,7 @@ fun RuleDetailScreen(
                             Column(modifier = Modifier.padding(start = 8.dp)) {
                                 Text("滑动", style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "仅滑动触发，点击穿透到下层App",
+                                    "仅实际向内滑动触发；覆盖区轻点可能被拦截，不做点击回放",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -275,7 +275,7 @@ fun RuleDetailScreen(
                             Column(modifier = Modifier.padding(start = 8.dp)) {
                                 Text("轻触", style = MaterialTheme.typography.bodyLarge)
                                 Text(
-                                    "触碰即检测（触碰就响应）",
+                                    "接触即跟踪，移动后松手判定；纯轻点不执行",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )

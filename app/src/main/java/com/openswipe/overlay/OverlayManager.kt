@@ -11,13 +11,15 @@ class OverlayManager(
 ) {
     private val windows = mutableMapOf<String, OverlayWindow>()
 
-    fun addWindow(tag: String, window: OverlayWindow) {
-        if (windows.containsKey(tag)) return
-        try {
+    /** Attach a window; return true only when it is actually attached. */
+    fun addWindow(tag: String, window: OverlayWindow): Boolean {
+        if (windows.containsKey(tag)) return true
+        return try {
             windowManager.addView(window.view, window.params)
             windows[tag] = window
-        } catch (e: Exception) {
-            // 窗口添加失败（服务断开、权限不足等）
+            true
+        } catch (_: Exception) {
+            false
         }
     }
 
@@ -27,7 +29,8 @@ class OverlayManager(
                 if (window.view.windowToken != null) {
                     windowManager.removeView(window.view)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -35,7 +38,8 @@ class OverlayManager(
         windows[tag]?.let { window ->
             try {
                 windowManager.updateViewLayout(window.view, window.params)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
         }
     }
 

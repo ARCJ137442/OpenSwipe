@@ -2,7 +2,6 @@ package com.openswipe.rule
 
 import com.openswipe.model.GestureRule
 import com.openswipe.model.GestureType
-import com.openswipe.model.TriggerMode
 
 data class GestureRuleGraph(
     val rules: List<GestureRule>
@@ -22,33 +21,22 @@ data class GestureRuleGraph(
                 .getOrPut(gestureType) { mutableListOf() }
                 .add(
                     CompiledSection(
+                        ruleId = rule.id,
                         start = rule.trigger.section.start,
                         end = rule.trigger.section.end,
-                        action = rule.action
+                        action = rule.action,
+                        triggerMode = rule.triggerMode,
                     )
                 )
         }
 
-        // Sort each group by start for early-exit matching
+        // Sort each group by start for deterministic matching and sensor layout.
         for ((_, byGesture) in table) {
             for ((_, sections) in byGesture) {
                 sections.sortBy { it.start }
             }
         }
 
-        // Aggregate trigger mode per edge: if ANY enabled rule uses SWIPE, the edge uses SWIPE
-        val edgeTriggerModes = mutableMapOf<com.openswipe.overlay.Edge, TriggerMode>()
-        for (rule in rules) {
-            if (!rule.enabled) continue
-            val edge = rule.trigger.edge
-            val current = edgeTriggerModes[edge]
-            if (current == null) {
-                edgeTriggerModes[edge] = rule.triggerMode
-            } else if (rule.triggerMode == TriggerMode.SWIPE) {
-                edgeTriggerModes[edge] = TriggerMode.SWIPE
-            }
-        }
-
-        return CompiledRuleSet(table, edgeTriggerModes)
+        return CompiledRuleSet(table)
     }
 }

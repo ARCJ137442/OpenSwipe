@@ -49,6 +49,7 @@ class OpenSwipeApp : Application() {
                     bottomEnabled = prefs[GestureConfig.KEY_BOTTOM_ENABLED] ?: true,
                     edgeTriggerWidthDp = prefs[GestureConfig.KEY_EDGE_TRIGGER_WIDTH] ?: 20f,
                     bottomTriggerHeightDp = prefs[GestureConfig.KEY_BOTTOM_TRIGGER_HEIGHT] ?: 40f,
+                    feedbackEnabled = prefs[GestureConfig.KEY_FEEDBACK_ENABLED] ?: true,
                 )
             }
             .stateIn(appScope, SharingStarted.Eagerly, GestureConfig())
@@ -83,6 +84,12 @@ class OpenSwipeApp : Application() {
     suspend fun updateBottomTriggerHeight(dp: Float) {
         settingsDataStore.edit { prefs ->
             prefs[GestureConfig.KEY_BOTTOM_TRIGGER_HEIGHT] = dp
+        }
+    }
+
+    suspend fun updateFeedbackEnabled(enabled: Boolean) {
+        settingsDataStore.edit { prefs ->
+            prefs[GestureConfig.KEY_FEEDBACK_ENABLED] = enabled
         }
     }
 

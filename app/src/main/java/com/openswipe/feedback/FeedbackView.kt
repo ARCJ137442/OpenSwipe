@@ -1,85 +1,177 @@
 package com.openswipe.feedback
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Canvas
 import android.view.View
+import android.view.animation.LinearInterpolator
 import com.openswipe.overlay.Edge
+import kotlin.math.pow
 
 /**
- * 视觉反馈 View，用在 WindowManager overlay 窗口中。
- *
- * 接收手势状态更新，使用 BezierStretchRenderer 绘制贝塞尔曲线。
- * 这是一个传统 View（非 Compose），因为需要放在 TYPE_ACCESSIBILITY_OVERLAY 窗口中。
+ * Visual feedback View used inside a full-screen, non-touchable accessibility
+ * overlay. It never receives touch and never dispatches an action.
  */
 class FeedbackView(context: Context) : View(context) {
 
     private val renderer = BezierStretchRenderer()
+    private var animator: ValueAnimator? = null
+    private var animationGeneration = 0
+    private var originX = 0f
+    private var originY = 0f
+    private var animationAlpha = 1f
 
-    /** 当前拉伸的边缘方向 */
     var edge: Edge = Edge.LEFT
 
-    /** 阻尼后的拉伸距离（px） */
     var stretchDistance: Float = 0f
         set(value) {
             field = value
             invalidate()
         }
 
-    /** 触摸位置（侧边为 Y，底部为 X） */
+    /** Touch position in this View's coordinates (Y for sides, X for bottom). */
     var touchPosition: Float = 0f
         set(value) {
             field = value
             invalidate()
         }
 
-    /** 峰值阈值（px），超过 peak/2 显示双箭头 */
-    var peakThreshold: Float = 300f
-
-    /** 是否正在活跃绘制 */
-    var isActive: Boolean = false
+    var peakThreshold: Float = 200f
         set(value) {
-            field = value
-            if (!value) {
-                stretchDistance = 0f
-            }
+            field = value.coerceAtLeast(1f)
             invalidate()
         }
 
-    /** 箭头透明度 (0f-1f)，随拉伸距离渐变 */
+    var isActive: Boolean = false
+        set(value) {
+            field = value
+            invalidate()
+        }
+
     private val arrowAlpha: Float
         get() = if (peakThreshold > 0f) {
-            (stretchDistance / peakThreshold).coerceIn(0f, 1f)
+            (stretchDistance / peakThreshold).coerceIn(0f, 1f) * animationAlpha
         } else {
             0f
         }
 
-    /** 曲线填充颜色 */
     var curveColor: Int
         get() = renderer.curveColor
-        set(value) { renderer.curveColor = value }
+        set(value) {
+            renderer.curveColor = value
+        }
 
-    /** 曲线透明度 (0-255) */
     var curveAlpha: Int
         get() = renderer.curveAlpha
-        set(value) { renderer.curveAlpha = value }
+        set(value) {
+            renderer.curveAlpha = value
+        }
 
-    /** 贝塞尔曲线高度半径 */
     var halfSpan: Float
         get() = renderer.halfSpan
-        set(value) { renderer.halfSpan = value }
+        set(value) {
+            renderer.halfSpan = value
+        }
 
     init {
-        // 不拦截触摸，此 View 仅用于绘制
         isClickable = false
         isFocusable = false
-        // 硬件加速确保流畅绘制
-        setLayerType(LAYER_TYPE_HARDWARE, null)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        updateOrigin()
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        super.onLayout(changed, left, top, right, bottom)
+        updateOrigin()
+    }
+
+    private fun updateOrigin() {
+        val location = IntArray(2)
+        getLocationOnScreen(location)
+        originX = location[0].toFloat()
+        originY = location[1].toFloat()
+    }
+
+    /** Called from the engine on the main thread. */
+    fun updateGestureState(
+        edge: Edge,
+        rawX: Float,
+        rawY: Float,
+        stretch: Float,
+        peak: Float,
+        active: Boolean,
+    ) {
+        animator?.cancel()
+        animator = null
+        animationGeneration += 1
+        this.edge = edge
+        this.peakThreshold = peak
+        this.touchPosition = when (edge) {
+            Edge.LEFT, Edge.RIGHT -> rawY - originY
+            Edge.BOTTOM -> rawX - originX
+        }
+        this.animationAlpha = 1f
+        this.stretchDistance = stretch
+        this.isActive = active
+        invalidate()
+    }
+
+    /** Animate the current stretch to zero over 160 ms. */
+    fun release() {
+        animator?.cancel()
+        val start = stretchDistance
+        if (!isActive || start < 0.5f) {
+            hide()
+            return
+        }
+        val generation = ++animationGeneration
+        animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 160L
+            interpolator = LinearInterpolator()
+            addUpdateListener { valueAnimator ->
+                if (generation != animationGeneration) return@addUpdateListener
+                val u = valueAnimator.animatedValue as Float
+                stretchDistance = start * (1f - u).pow(3)
+                animationAlpha = 1f - u
+                isActive = true
+                invalidate()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (generation == animationGeneration) {
+                        animator = null
+                        hide()
+                    }
+                }
+            })
+            start()
+        }
+    }
+
+    /** Immediately clear, used for CANCEL and lifecycle invalidation. */
+    fun cancel() {
+        animationGeneration += 1
+        animator?.cancel()
+        animator = null
+        hide()
+    }
+
+    private fun hide() {
+        animationAlpha = 1f
+        stretchDistance = 0f
+        isActive = false
+        invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!isActive || stretchDistance < 0.5f) return
-
         renderer.draw(
             canvas = canvas,
             edge = edge,
@@ -90,21 +182,5 @@ class FeedbackView(context: Context) : View(context) {
             canvasHeight = height.toFloat(),
             arrowAlpha = arrowAlpha,
         )
-    }
-
-    /**
-     * 接收手势状态更新，一次性设置所有参数后触发重绘。
-     */
-    fun updateGestureState(
-        edge: Edge,
-        stretch: Float,
-        touchPos: Float,
-        active: Boolean,
-    ) {
-        this.edge = edge
-        this.touchPosition = touchPos
-        this.isActive = active
-        // stretchDistance 的 setter 会调用 invalidate()
-        this.stretchDistance = stretch
     }
 }

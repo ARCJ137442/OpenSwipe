@@ -1,149 +1,183 @@
 package com.openswipe.gesture
 
 import android.view.MotionEvent
-import com.openswipe.gesture.model.GestureResult
-import com.openswipe.gesture.model.SwipeDirection
-import com.openswipe.gesture.model.TouchState
+import com.openswipe.model.ActionNode
 import com.openswipe.model.TriggerMode
 import com.openswipe.overlay.Edge
+import com.openswipe.rule.CompiledSection
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 
+/** Callbacks owned by GestureEngine for one bound edge section. */
+interface GestureSessionListener {
+    fun onSessionStart(token: Long): Boolean
+    fun onSessionProgress(token: Long, edge: Edge, rawX: Float, rawY: Float, inwardPx: Float)
+    fun onSessionRelease(token: Long)
+    fun onSessionCancel(token: Long)
+    fun onSessionAction(token: Long, action: ActionNode)
+}
+
+/**
+ * One detector is bound to one compiled rule section. The rule and trigger
+ * mode are frozen at DOWN; no screen-position matching happens at UP.
+ *
+ * SWIPE mode only dispatches after a genuinely inward pull beyond the
+ * configured damped threshold. Taps, short pulls, edge scrolls, multi-touch
+ * and cancelled sessions produce zero actions.
+ */
 class EdgeGestureDetector(
     private val edge: Edge,
+    private val section: CompiledSection,
     private val config: GestureConfig,
     private val scaledTouchSlop: Int,
-    private val onGestureResult: (GestureResult) -> Unit,
-    private val triggerMode: TriggerMode = TriggerMode.TOUCH,
-    private val onReplayTap: ((Float, Float) -> Unit)? = null,
+    private val longPressTimeoutMs: Long,
+    private val tokenSource: AtomicLong,
+    private val listener: GestureSessionListener,
 ) {
     private var state = GestureState.IDLE
-    private val touchState = TouchState()
+    private var active = false
+    private var token = 0L
+    private var engineSessionAccepted = false
+    private var pointerId = -1
+    private var downX = 0f
+    private var downY = 0f
+    private var downTime = 0L
+    private var actionSubmitted = false
 
     fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> handleDown(event)
-            MotionEvent.ACTION_MOVE -> handleMove(event)
-            MotionEvent.ACTION_UP -> handleUp(event)
-            MotionEvent.ACTION_CANCEL -> reset()
+            MotionEvent.ACTION_POINTER_DOWN -> if (active) cancelSession()
+            MotionEvent.ACTION_POINTER_UP -> if (active) cancelSession()
+            MotionEvent.ACTION_MOVE -> if (active) handleMove(event)
+            MotionEvent.ACTION_UP -> if (active) handleUp(event)
+            MotionEvent.ACTION_CANCEL -> if (active) cancelSession()
         }
         return true
     }
 
+    /** Called by GestureEngine on foreground/window/lifecycle changes. */
+    fun cancel() {
+        if (active) cancelSession()
+    }
+
     private fun handleDown(event: MotionEvent) {
-        if (triggerMode == TriggerMode.SWIPE) {
-            state = GestureState.AWAITING_DIRECTION
+        if (active) cancelSession()
+        token = tokenSource.incrementAndGet()
+        pointerId = event.getPointerId(0)
+        downX = event.rawX
+        downY = event.rawY
+        downTime = event.downTime
+        actionSubmitted = false
+        state = if (section.triggerMode == TriggerMode.SWIPE) {
+            GestureState.AWAITING_DIRECTION
         } else {
-            state = GestureState.TRACKING
+            GestureState.TRACKING
         }
-        touchState.apply {
-            downX = event.rawX
-            downY = event.rawY
-            prevX = event.rawX
-            prevY = event.rawY
-            downTime = System.currentTimeMillis()
-        }
+        active = true
+        engineSessionAccepted = listener.onSessionStart(token)
+        if (!engineSessionAccepted) state = GestureState.REJECTED
     }
 
     private fun handleMove(event: MotionEvent) {
-        val dx = event.rawX - touchState.downX
-        val dy = event.rawY - touchState.downY
+        if (event.pointerCount > 1) {
+            cancelSession()
+            return
+        }
+        if (event.findPointerIndex(pointerId) < 0) {
+            cancelSession()
+            return
+        }
+
+        val dx = event.rawX - downX
+        val dy = event.rawY - downY
+        val distanceSquared = dx * dx + dy * dy
+        val slopSquared = scaledTouchSlop.toFloat() * scaledTouchSlop
 
         when (state) {
             GestureState.AWAITING_DIRECTION -> {
-                if (dx * dx + dy * dy > scaledTouchSlop * scaledTouchSlop) {
-                    val isValidSwipe = when (edge) {
-                        Edge.BOTTOM -> dy < 0 && abs(dy) > abs(dx)  // upward
-                        Edge.LEFT -> dx > 0 && abs(dx) > abs(dy)    // rightward
-                        Edge.RIGHT -> dx < 0 && abs(dx) > abs(dy)   // leftward
+                if (event.eventTime - downTime >= longPressTimeoutMs) {
+                    state = GestureState.REJECTED
+                    return
+                }
+                if (distanceSquared > slopSquared) {
+                    val inward = SwipeDecision.inward(edge, dx, dy)
+                    val tangential = abs(SwipeDecision.tangential(edge, dx, dy))
+                    state = if (inward > 0f && inward > tangential) {
+                        GestureState.DETECTED
+                    } else {
+                        GestureState.REJECTED
                     }
-                    state = if (isValidSwipe) GestureState.DETECTED else GestureState.REJECTED
                 }
             }
             GestureState.TRACKING -> {
-                if (dx * dx + dy * dy > scaledTouchSlop * scaledTouchSlop) {
+                if (event.eventTime - downTime >= longPressTimeoutMs && distanceSquared <= slopSquared) {
+                    state = GestureState.REJECTED
+                } else if (distanceSquared > slopSquared) {
                     state = GestureState.DETECTED
                 }
             }
-            GestureState.DETECTED -> {
-                // Gesture detected, continue tracking
-            }
-            else -> {}
+            else -> Unit
         }
 
-        touchState.prevX = event.rawX
-        touchState.prevY = event.rawY
+        if (state == GestureState.DETECTED) {
+            val inward = SwipeDecision.inward(edge, dx, dy)
+            if (engineSessionAccepted) {
+                listener.onSessionProgress(token, edge, event.rawX, event.rawY, inward)
+            }
+        }
     }
 
     private fun handleUp(event: MotionEvent) {
-        // In SWIPE mode: if we never detected an upward swipe, replay the tap
-        if (triggerMode == TriggerMode.SWIPE) {
-            if (state == GestureState.AWAITING_DIRECTION || state == GestureState.REJECTED) {
-                onReplayTap?.invoke(touchState.downX, touchState.downY)
-                reset()
-                return
+        if (event.pointerCount > 1) {
+            cancelSession()
+            return
+        }
+        if (event.findPointerIndex(pointerId) < 0
+            || event.getPointerId(event.actionIndex) != pointerId
+        ) {
+            cancelSession()
+            return
+        }
+
+        val dx = event.rawX - downX
+        val dy = event.rawY - downY
+        val inward = SwipeDecision.inward(edge, dx, dy)
+
+        if (state == GestureState.DETECTED && engineSessionAccepted && !actionSubmitted) {
+            val shouldDispatch = when (section.triggerMode) {
+                TriggerMode.SWIPE -> SwipeDecision.passesSwipeThreshold(
+                    inward,
+                    config.dampingFactor,
+                    config.minSwipeThresholdPx,
+                )
+                TriggerMode.TOUCH -> true
+            }
+            if (shouldDispatch) {
+                actionSubmitted = true
+                listener.onSessionAction(token, section.action)
             }
         }
+        finishSession()
+    }
 
-        val dx = event.rawX - touchState.downX
-        val dy = event.rawY - touchState.downY
-        val rawDisplacement = when (edge) {
-            Edge.LEFT -> dx.coerceAtLeast(0f)
-            Edge.RIGHT -> (-dx).coerceAtLeast(0f)
-            Edge.BOTTOM -> (-dy).coerceAtLeast(0f)
-        }
-        val dampedDisplacement = rawDisplacement / config.dampingFactor
-        val touchAlongEdge = touchCoord(event)
-        val section = resolveSection(touchAlongEdge)
-
-        if (state == GestureState.DETECTED) {
-            state = GestureState.EXECUTING
-            val result = resolveGestureResult(dampedDisplacement, section, dx, dy, touchAlongEdge)
-            onGestureResult(result)
-        }
-
+    private fun cancelSession() {
+        if (!active) return
+        if (engineSessionAccepted) listener.onSessionCancel(token)
         reset()
     }
 
-    private fun resolveGestureResult(
-        displacement: Float,
-        section: Int,
-        rawDx: Float,
-        rawDy: Float,
-        touchAlongEdgePx: Float,
-    ): GestureResult {
-        val minThreshold = config.minSwipeThresholdPx
-
-        return when {
-            displacement > minThreshold ->
-                GestureResult.EdgeSwipe(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-            displacement <= minThreshold && edge != Edge.BOTTOM -> {
-                when {
-                    rawDy < -config.minSwipeThresholdPx ->
-                        GestureResult.VerticalSwipe(edge, section, SwipeDirection.UP, touchAlongEdgePx = touchAlongEdgePx)
-                    rawDy > config.minSwipeThresholdPx ->
-                        GestureResult.VerticalSwipe(edge, section, SwipeDirection.DOWN, touchAlongEdgePx = touchAlongEdgePx)
-                    else -> GestureResult.Tap(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-                }
-            }
-            else -> GestureResult.Tap(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-        }
-    }
-
-    private fun resolveSection(touchCoord: Float): Int {
-        val totalLength = config.sensorLength
-        if (totalLength <= 0 || config.sectionCount <= 0) return 0
-        val sectionWidth = totalLength / config.sectionCount
-        return (touchCoord / sectionWidth).toInt().coerceIn(0, config.sectionCount - 1)
-    }
-
-    private fun touchCoord(event: MotionEvent): Float = when (edge) {
-        Edge.LEFT, Edge.RIGHT -> event.rawY
-        Edge.BOTTOM -> event.rawX
+    private fun finishSession() {
+        if (engineSessionAccepted) listener.onSessionRelease(token)
+        reset()
     }
 
     private fun reset() {
+        active = false
+        engineSessionAccepted = false
         state = GestureState.IDLE
-        touchState.reset()
+        pointerId = -1
+        actionSubmitted = false
     }
 }
 
@@ -151,7 +185,6 @@ enum class GestureState {
     IDLE,
     TRACKING,
     DETECTED,
-    EXECUTING,
     AWAITING_DIRECTION,
     REJECTED,
 }

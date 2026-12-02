@@ -2,13 +2,13 @@ package com.openswipe.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
-import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
-import android.graphics.Path
 import android.graphics.PixelFormat
-import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -38,10 +38,19 @@ class GestureAccessibilityService : AccessibilityService() {
     private lateinit var gestureEngine: GestureEngine
     private lateinit var actionDispatcher: ActionDispatcher
     private var currentForegroundPackage: String? = null
+    private var currentWindowId: Int = -1
 
     // Phase 1 保活增强: 1x1px 透明 overlay 窗口，提高进程优先级
     // 参考 reference implementation A11yService.useAliveOverlayView() 策略
     private var keepAliveView: View? = null
+    private var screenReceiverRegistered = false
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF && ::gestureEngine.isInitialized) {
+                gestureEngine.cancelActiveSession()
+            }
+        }
+    }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -71,6 +80,16 @@ class GestureAccessibilityService : AccessibilityService() {
 
         gestureEngine.start()
         _serviceState.value = ServiceState.CONNECTED
+
+        if (!screenReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenReceiverRegistered = true
+        }
 
         // 启动前台保活服务 — 关键：防止进程被杀后不恢复
         try {
@@ -105,15 +124,18 @@ class GestureAccessibilityService : AccessibilityService() {
         event ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString() ?: return
-            if (pkg != currentForegroundPackage) {
+            val windowId = event.windowId
+            if (pkg != currentForegroundPackage || windowId != currentWindowId) {
                 currentForegroundPackage = pkg
+                currentWindowId = windowId
                 gestureEngine.onForegroundAppChanged(pkg)
             }
         }
     }
 
     override fun onInterrupt() {
-        // 手势类服务不提供持续反馈，无需中断处理
+        // 手势类服务不提供持续反馈；中断时清理在途会话。
+        if (::gestureEngine.isInitialized) gestureEngine.cancelActiveSession()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -132,6 +154,13 @@ class GestureAccessibilityService : AccessibilityService() {
     }
 
     private fun cleanup() {
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenOffReceiver)
+            } catch (_: Exception) {
+            }
+            screenReceiverRegistered = false
+        }
         if (::gestureEngine.isInitialized) gestureEngine.stop()
         if (::overlayManager.isInitialized) overlayManager.removeAll()
 
@@ -151,13 +180,6 @@ class GestureAccessibilityService : AccessibilityService() {
 
     fun doPerformGlobalAction(actionId: Int): Boolean {
         return performGlobalAction(actionId)
-    }
-
-    fun dispatchTap(x: Float, y: Float) {
-        val path = Path().apply { moveTo(x, y) }
-        val stroke = GestureDescription.StrokeDescription(path, 0, 1)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        dispatchGesture(gesture, null, null)
     }
 
     enum class ServiceState { DISCONNECTED, CONNECTED }
