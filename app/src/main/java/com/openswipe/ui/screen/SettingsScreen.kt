@@ -1,148 +1,50 @@
 package com.openswipe.ui.screen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.openswipe.ui.viewmodel.HomeViewModel
+import com.openswipe.OpenSwipeApp
+import com.openswipe.gesture.GestureConfig
 import kotlin.math.roundToInt
 
 @Composable
-fun SettingsScreen(
-    viewModel: HomeViewModel,
-    modifier: Modifier = Modifier,
-) {
-    val config by viewModel.configState.collectAsState()
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // ── Edge trigger width settings ──
-        Text(
-            text = "左右边缘触发宽度",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(text = "触发区域宽度", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = "10", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = config.edgeTriggerWidthDp,
-                        onValueChange = { viewModel.setEdgeTriggerWidth(it) },
-                        valueRange = 10f..50f,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp),
-                    )
-                    Text(text = "50", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    text = "${config.edgeTriggerWidthDp.roundToInt()}dp",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-            }
+internal fun SettingsScreen(app: OpenSwipeApp, config: GestureConfig) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
+    Form {
+        if (config.configReadError) Text("配置读取失败。当前使用内存默认值，原始分区配置已保留。",
+            color = MaterialTheme.colorScheme.error)
+        SettingSlider("左右触发宽度", config.edgeTriggerWidthDp, 10f..50f, 39, "dp") { app.save { app.updateEdgeTriggerWidth(it) } }
+        SettingSlider("底部触发高度", config.bottomTriggerHeightDp, 20f..80f, 59, "dp") { app.save { app.updateBottomTriggerHeight(it) } }
+        Toggle("边缘视觉反馈", config.feedbackEnabled) { app.save { app.updateFeedbackEnabled(it) } }
+        Toggle("滑动时播放声音", config.soundEnabled) { app.save { app.updateSoundEnabled(it) } }
+        SettingSlider("振动时长", config.vibrationMs.toFloat(), 0f..100f, 19, "ms") {
+            app.save { app.updateVibrationMs(it.roundToInt()) }
         }
+        HorizontalDivider()
+        Text("关于 OpenSwipe", style = MaterialTheme.typography.titleMedium)
+        Text("版本 $version · MIT License")
+        Text("本应用不联网、不采集用户数据、不进行使用情况分析。")
+        OutlinedButton(onClick = {
+            openExternal(context, Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/ARCJ137442/OpenSwipe")))
+        }) { Text("GitHub 仓库") }
+    }
+}
 
-        Spacer(Modifier.height(8.dp))
-
-        // ── Bottom trigger settings (kept) ──
-        Text(
-            text = "底部触发区域",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                // Height slider
-                Text(text = "触发区域高度", style = MaterialTheme.typography.titleMedium)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(text = "20", style = MaterialTheme.typography.bodySmall)
-                    Slider(
-                        value = config.bottomTriggerHeightDp,
-                        onValueChange = { viewModel.setBottomTriggerHeight(it) },
-                        valueRange = 20f..80f,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 8.dp),
-                    )
-                    Text(text = "80", style = MaterialTheme.typography.bodySmall)
-                }
-                Text(
-                    text = "${config.bottomTriggerHeightDp.roundToInt()}dp",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                )
-            }
-        }
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "边缘视觉反馈", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "向内滑动时显示贝塞尔曲线和箭头；不拦截触摸。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(
-                        checked = config.feedbackEnabled,
-                        onCheckedChange = { viewModel.setFeedbackEnabled(it) },
-                    )
-                }
-            }
-        }
+@Composable
+private fun SettingSlider(label: String, saved: Float, range: ClosedFloatingPointRange<Float>, steps: Int,
+                          unit: String, commit: (Float) -> Unit) {
+    var draft by remember { mutableStateOf<Float?>(null) }
+    val value = draft ?: saved
+    Column(Modifier.fillMaxWidth()) {
+        Text("$label · ${value.roundToInt()} $unit")
+        Slider(value = value, valueRange = range, steps = steps, onValueChange = { draft = it },
+            onValueChangeFinished = { draft?.let(commit); draft = null })
     }
 }

@@ -1,6 +1,8 @@
 package com.openswipe.action
 
-import android.content.ComponentName
+import android.content.ActivityNotFoundException
+import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -55,7 +57,15 @@ class ActionDispatcherImpl(
             ActionResult.Success
         }
         is ActionNode.ToggleFlashlight -> ActionResult.Failed("Not implemented yet")
-        is ActionNode.LaunchApp -> launchApp(action.packageName, "${action.packageName}.MainActivity")
+        is ActionNode.Setting -> start { Intent(Settings.ACTION_SETTINGS) }
+        is ActionNode.DateTimeSettings -> start { Intent(Settings.ACTION_DATE_SETTINGS) }
+        is ActionNode.PowerSummary -> start { Intent("android.intent.action.POWER_USAGE_SUMMARY") }
+        is ActionNode.Browser -> start {
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+        }
+        is ActionNode.Dialer -> start { Intent(Intent.ACTION_DIAL) }
+        is ActionNode.VoiceCommand -> voiceCommand()
+        is ActionNode.LaunchApp -> launchApp(action.packageName)
     }
 
     @Deprecated("Use dispatch(ActionNode) instead")
@@ -95,7 +105,7 @@ class ActionDispatcherImpl(
             ActionResult.Success
         }
 
-        is ActionType.LaunchApp -> launchApp(action.packageName, action.activityName)
+        is ActionType.LaunchApp -> launchApp(action.packageName)
 
         is ActionType.ToggleFlashlight -> ActionResult.Failed("Not implemented yet")
         is ActionType.SwitchInputMethod -> ActionResult.Failed("Not implemented yet")
@@ -125,15 +135,30 @@ class ActionDispatcherImpl(
         }
     }
 
-    private fun launchApp(pkg: String, activity: String): ActionResult = try {
-        service.startActivity(Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            component = ComponentName(pkg, activity)
-        })
-        ActionResult.Success
-    } catch (e: Exception) {
-        ActionResult.Failed(e.message ?: "Launch failed")
+    private fun launchApp(pkg: String): ActionResult = start {
+        service.packageManager.getLaunchIntentForPackage(pkg)
+    }
+
+    private fun voiceCommand(): ActionResult {
+        for (action in listOf(Intent.ACTION_ASSIST, RecognizerIntent.ACTION_WEB_SEARCH, Settings.ACTION_VOICE_INPUT_SETTINGS)) {
+            val result = start { Intent(action) }
+            if (result == ActionResult.Success) return result
+        }
+        return ActionResult.Failed("没有可用的语音指令或语音输入设置")
+    }
+
+    private inline fun start(intent: () -> Intent?): ActionResult {
+        return try {
+            val target = intent() ?: return ActionResult.Failed("找不到应用启动入口")
+            service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ActionResult.Success
+        } catch (e: ActivityNotFoundException) {
+            ActionResult.Failed(e.message ?: "找不到可用应用")
+        } catch (e: SecurityException) {
+            ActionResult.Failed(e.message ?: "系统限制了此动作")
+        } catch (e: RuntimeException) {
+            ActionResult.Failed(e.message ?: "启动失败")
+        }
     }
 
     companion object {

@@ -3,130 +3,121 @@ package com.openswipe
 import android.app.Application
 import android.content.Context
 import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.openswipe.gesture.GestureConfig
-import com.openswipe.rule.CompiledRuleSet
+import com.openswipe.model.*
+import com.openswipe.overlay.Edge
 import com.openswipe.rule.GestureRuleGraph
-import com.openswipe.rule.Presets
 import com.openswipe.rule.RuleSerializer.toGestureRuleGraph
-import com.openswipe.rule.RuleSerializer.toJson
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import java.io.IOException
+import kotlin.math.roundToInt
 
 val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
 
 class OpenSwipeApp : Application() {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
+    // A committed editor change survives an immediate Back or tab switch.
+    fun save(change: suspend () -> Unit) {
+        appScope.launch(Dispatchers.Main.immediate) {
+            try {
+                change()
+            } catch (_: IOException) {
+                android.widget.Toast.makeText(this@OpenSwipeApp, "设置保存失败，请重试", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
     lateinit var gestureConfigFlow: StateFlow<GestureConfig>
         private set
-
-    private val _compiledRuleSet = MutableStateFlow(CompiledRuleSet.EMPTY)
-    val compiledRuleSet: StateFlow<CompiledRuleSet> = _compiledRuleSet.asStateFlow()
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-
-        gestureConfigFlow = settingsDataStore.data
-            .map { prefs ->
-                GestureConfig(
-                    leftEnabled = prefs[GestureConfig.KEY_LEFT_ENABLED] ?: true,
-                    rightEnabled = prefs[GestureConfig.KEY_RIGHT_ENABLED] ?: true,
-                    bottomEnabled = prefs[GestureConfig.KEY_BOTTOM_ENABLED] ?: true,
-                    edgeTriggerWidthDp = prefs[GestureConfig.KEY_EDGE_TRIGGER_WIDTH] ?: 20f,
-                    bottomTriggerHeightDp = prefs[GestureConfig.KEY_BOTTOM_TRIGGER_HEIGHT] ?: 40f,
-                    feedbackEnabled = prefs[GestureConfig.KEY_FEEDBACK_ENABLED] ?: true,
-                )
-            }
-            .stateIn(appScope, SharingStarted.Eagerly, GestureConfig())
-
-        // Load rules from DataStore on startup
-        appScope.launch(Dispatchers.IO) {
-            val prefs = settingsDataStore.data.first()
-            val json = prefs[KEY_RULES_JSON]
-            val graph = if (json != null) {
-                runCatching { json.toGestureRuleGraph() }.getOrElse { Presets.DEFAULT }
-            } else {
-                Presets.DEFAULT
-            }
-            _compiledRuleSet.value = graph.compile()
-        }
-    }
-
-    suspend fun applyRules(graph: GestureRuleGraph) {
-        val json = graph.toJson()
-        settingsDataStore.edit { prefs ->
-            prefs[KEY_RULES_JSON] = json
-        }
-        _compiledRuleSet.value = graph.compile()
-    }
-
-    suspend fun updateEdgeTriggerWidth(dp: Float) {
-        settingsDataStore.edit { prefs ->
-            prefs[GestureConfig.KEY_EDGE_TRIGGER_WIDTH] = dp
-        }
-    }
-
-    suspend fun updateBottomTriggerHeight(dp: Float) {
-        settingsDataStore.edit { prefs ->
-            prefs[GestureConfig.KEY_BOTTOM_TRIGGER_HEIGHT] = dp
-        }
-    }
-
-    suspend fun updateFeedbackEnabled(enabled: Boolean) {
-        settingsDataStore.edit { prefs ->
-            prefs[GestureConfig.KEY_FEEDBACK_ENABLED] = enabled
-        }
-    }
-
-    suspend fun loadSavedRules(): GestureRuleGraph? {
-        val prefs = settingsDataStore.data.first()
-        val json = prefs[KEY_RULES_JSON] ?: return null
-        return runCatching { json.toGestureRuleGraph() }.getOrNull()
-    }
-
-    /**
-     * 同步加载规则 — 在 onServiceConnected 中调用，确保 Service 启动时规则立即可用。
-     * 学习 reference implementation 策略：不依赖异步 flow，在 Service 绑定时同步完成初始化。
-     */
-    fun ensureRulesLoadedSync() {
-        if (_compiledRuleSet.value !== CompiledRuleSet.EMPTY) return
-        try {
-            val prefs = getSharedPreferences("settings_sync", Context.MODE_PRIVATE)
-            // DataStore 的底层文件也可以通过 SharedPreferences 的方式同步读取
-            // 但更可靠的方式是用 runBlocking 读取 DataStore
-            kotlinx.coroutines.runBlocking {
-                val dataStorePrefs = settingsDataStore.data.first()
-                val json = dataStorePrefs[KEY_RULES_JSON]
-                val graph = if (json != null) {
-                    runCatching { json.toGestureRuleGraph() }.getOrElse { Presets.DEFAULT }
-                } else {
-                    Presets.DEFAULT
+        gestureConfigFlow = flow {
+            settingsDataStore.edit { prefs ->
+                if (prefs[EDGES] == null) {
+                    val restored = restore(prefs)
+                    if (restored.writeV2) prefs[EDGES] = EdgeConfigJson.encode(restored.edges)
                 }
-                _compiledRuleSet.value = graph.compile()
             }
-        } catch (e: Exception) {
-            // 兜底：使用默认预设
-            _compiledRuleSet.value = Presets.DEFAULT.compile()
+            emitAll(settingsDataStore.data.map { prefs ->
+                val restored = restore(prefs)
+                GestureConfig(
+                    ready = true, edges = restored.edges, configReadError = restored.readError,
+                    serviceEnabled = prefs[SERVICE] ?: true, feedbackEnabled = prefs[FEEDBACK] ?: true,
+                    soundEnabled = prefs[SOUND] ?: true, vibrationMs = prefs[VIBRATION] ?: 30,
+                    edgeTriggerWidthDp = prefs[WIDTH] ?: 20f, bottomTriggerHeightDp = prefs[HEIGHT] ?: 40f,
+                    navigationHintDismissed = prefs[HINT] ?: false,
+                )
+            })
+        }.catch { error ->
+            if (error !is IOException) throw error
+            emit(GestureConfig(ready = true, configReadError = true, serviceEnabled = false))
+        }.stateIn(appScope, SharingStarted.Eagerly, GestureConfig())
+    }
+
+    private fun restore(prefs: Preferences): EdgeRestore = restoreEdges(prefs[EDGES], legacy = {
+        val rules = prefs[LEGACY]?.toGestureRuleGraph()
+        val edges = rules?.let { EdgeConfig.fromRules(it.rules) } ?: EdgeConfig.defaults()
+        edges.mapValues { (edge, config) ->
+            val oldKey = booleanPreferencesKey("edge_${edge.name.lowercase()}_enabled")
+            config.copy(enabled = config.enabled && prefs[oldKey] != false)
+        }
+    })
+
+    private suspend fun editEdges(change: (Map<Edge, EdgeConfig>) -> Map<Edge, EdgeConfig>) {
+        settingsDataStore.edit { prefs ->
+            val restored = restore(prefs)
+            if (!restored.readError) prefs[EDGES] = EdgeConfigJson.encode(change(restored.edges))
         }
     }
+
+    private suspend fun editEdge(edge: Edge, change: (EdgeConfig) -> EdgeConfig) =
+        editEdges { all -> all + (edge to change(all.getValue(edge))) }
+
+    suspend fun updateEdgeEnabled(edge: Edge, enabled: Boolean) = editEdge(edge) { it.copy(enabled = enabled) }
+    suspend fun resizePartitions(edge: Edge, count: Int) = editEdge(edge) { it.resized(count) }
+    suspend fun updatePartition(edge: Edge, index: Int, transform: (PartitionConfig) -> PartitionConfig) =
+        editEdge(edge) { config ->
+            config.copy(partitions = config.partitions.mapIndexed { i, p -> if (i == index) transform(p) else p })
+        }
+
+    suspend fun applyRules(graph: GestureRuleGraph) = editEdges { EdgeConfig.fromRules(graph.rules) }
+
+    // Compatibility with the original rule view model; edits always target v2.
+    suspend fun loadSavedRules(): GestureRuleGraph {
+        val edges = restore(settingsDataStore.data.first()).edges
+        return GestureRuleGraph(edges.values.flatMap { config ->
+            val n = config.partitions.size.toFloat()
+            config.partitions.mapIndexed { i, p ->
+                GestureRule("${config.edge}_$i", TriggerNode(config.edge, SectionRange(i/n, (i+1)/n), GestureType.SWIPE),
+                    p.primary, config.enabled && p.enabled, p.triggerMode)
+            }
+        })
+    }
+
+    private suspend fun <T : Any> set(key: Preferences.Key<T>, value: T) { settingsDataStore.edit { it[key] = value } }
+    suspend fun updateServiceEnabled(enabled: Boolean) = set(SERVICE, enabled)
+    suspend fun updateSoundEnabled(enabled: Boolean) = set(SOUND, enabled)
+    suspend fun updateVibrationMs(ms: Int) = set(VIBRATION, (ms.coerceIn(0, 100) / 5f).roundToInt() * 5)
+    suspend fun updateFeedbackEnabled(enabled: Boolean) = set(FEEDBACK, enabled)
+    suspend fun dismissNavigationHint() = set(HINT, true)
+    suspend fun updateEdgeTriggerWidth(dp: Float) = set(WIDTH, dp.coerceIn(10f, 50f))
+    suspend fun updateBottomTriggerHeight(dp: Float) = set(HEIGHT, dp.coerceIn(20f, 80f))
 
     companion object {
-        private val KEY_RULES_JSON = stringPreferencesKey("gesture_rules_json")
+        private val EDGES = stringPreferencesKey("edge_config_json_v2")
+        private val LEGACY = stringPreferencesKey("gesture_rules_json")
+        private val SERVICE = booleanPreferencesKey("gestures_enabled")
+        private val FEEDBACK = booleanPreferencesKey("edge_feedback_enabled")
+        private val SOUND = booleanPreferencesKey("sound_on_swipe")
+        private val VIBRATION = intPreferencesKey("vibration_ms")
+        private val HINT = booleanPreferencesKey("navigation_hint_dismissed")
+        private val WIDTH = floatPreferencesKey("edge_trigger_width_dp")
+        private val HEIGHT = floatPreferencesKey("bottom_trigger_height_dp")
         private lateinit var instance: OpenSwipeApp
         fun getInstance(): OpenSwipeApp = instance
     }

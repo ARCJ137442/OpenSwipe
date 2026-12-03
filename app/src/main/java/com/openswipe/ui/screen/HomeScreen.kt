@@ -1,174 +1,137 @@
 package com.openswipe.ui.screen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import com.openswipe.OpenSwipeApp
+import com.openswipe.gesture.GestureConfig
+import com.openswipe.overlay.Edge
 import com.openswipe.service.GestureAccessibilityService
-import com.openswipe.ui.theme.StatusConnected
-import com.openswipe.ui.theme.StatusDisconnected
+import com.openswipe.service.KeepAliveService
 import com.openswipe.ui.util.edgeLabel
-import com.openswipe.ui.viewmodel.HomeViewModel
+import com.openswipe.ui.viewmodel.RuleConfigViewModel
 import com.openswipe.util.PermissionHelper
 
+internal fun openExternal(context: Context, intent: Intent) {
+    try {
+        context.startActivity(intent)
+    } catch (_: RuntimeException) {
+        Toast.makeText(context, "系统未提供可用入口", Toast.LENGTH_SHORT).show()
+    }
+}
+
 @Composable
-fun HomeScreen(
-    viewModel: HomeViewModel,
-    onNavigateToPermissions: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val serviceState by GestureAccessibilityService.serviceState.collectAsState()
-    val isConnected = serviceState == GestureAccessibilityService.ServiceState.CONNECTED
-    val ruleSet by OpenSwipeApp.getInstance().compiledRuleSet.collectAsState()
+internal fun Form(content: @Composable ColumnScope.() -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+}
+
+@Composable
+internal fun Toggle(label: String, checked: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = change, enabled = enabled)
+    }
+}
+
+@Composable
+internal fun HomeScreen(app: OpenSwipeApp, config: GestureConfig, guide: () -> Unit, openEdge: (Edge) -> Unit) {
     val context = LocalContext.current
-    val batteryOptimized = !PermissionHelper.isBatteryOptimizationIgnored(context)
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // 服务状态卡片
-        ServiceStatusCard(
-            isConnected = isConnected,
-            onSetupClick = onNavigateToPermissions,
-        )
-
-        // 电池优化警告
-        if (batteryOptimized) {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
-                ),
-            ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "⚠️ 建议关闭电池优化",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                    Text(
-                        text = "未关闭电池优化可能导致手势在后台失效",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.7f),
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    OutlinedButton(onClick = {
-                        PermissionHelper.requestIgnoreBatteryOptimization(context)
-                    }) {
-                        Text("去设置")
+    val service by GestureAccessibilityService.serviceState.collectAsState()
+    var enabled by remember { mutableStateOf(PermissionHelper.isAccessibilityServiceEnabled(context)) }
+    var optimized by remember { mutableStateOf(!PermissionHelper.isBatteryOptimizationIgnored(context)) }
+    var navMode by remember { mutableIntStateOf(-1) }
+    fun hasNotificationPermission() = Build.VERSION.SDK_INT < 33 ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    var notifications by remember { mutableStateOf(hasNotificationPermission()) }
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notifications = it
+        if (it) KeepAliveService.refreshNotification(context)
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        navMode = runCatching { Settings.Secure.getInt(context.contentResolver, "navigation_mode", -1) }.getOrDefault(-1)
+        optimized = !PermissionHelper.isBatteryOptimizationIgnored(context)
+        enabled = PermissionHelper.isAccessibilityServiceEnabled(context)
+        notifications = hasNotificationPermission()
+        if (notifications) KeepAliveService.refreshNotification(context)
+    }
+    Form {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                val connected = service == GestureAccessibilityService.ServiceState.CONNECTED
+                if (!connected && !enabled) TextButton(onClick = guide) { Text("无障碍未开启，点击去开启") }
+                Toggle(if (!enabled && !connected) "手势服务" else if (!connected) "等待服务连接"
+                    else if (config.serviceEnabled) "手势已开启" else "手势已暂停", config.serviceEnabled) {
+                    if (!enabled && !connected) guide() else app.save { app.updateServiceEnabled(it) }
+                }
+                if (!notifications && Build.VERSION.SDK_INT >= 33) TextButton(onClick = {
+                    request.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }) { Text("允许显示手势服务通知") }
+            }
+        }
+        if (!config.navigationHintDismissed && (navMode == 2 || navMode == -1)) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("系统边缘手势可能先截走滑动，建议切换到三键导航。")
+                    Row {
+                        TextButton(onClick = { openExternal(context, Intent(Settings.ACTION_SETTINGS)) }) { Text("打开系统设置") }
+                        TextButton(onClick = { app.save { app.dismissNavigationHint() } }) { Text("不再提示") }
                     }
                 }
             }
         }
-
-        // 规则摘要卡片
-        RuleSummaryCard(ruleSet = ruleSet)
-    }
-}
-
-@Composable
-private fun ServiceStatusCard(
-    isConnected: Boolean,
-    onSetupClick: () -> Unit,
-) {
-    Card(
-        onClick = { if (!isConnected) onSetupClick() },
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isConnected) {
-                StatusConnected.copy(alpha = 0.12f)
-            } else {
-                StatusDisconnected.copy(alpha = 0.12f)
-            },
-        ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Icon(
-                imageVector = if (isConnected) Icons.Filled.Check else Icons.Filled.Close,
-                contentDescription = null,
-                tint = if (isConnected) StatusConnected else StatusDisconnected,
-                modifier = Modifier.size(32.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isConnected) "手势服务已连接" else "手势服务未连接",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    text = if (isConnected) "手势功能正常运行中" else "点击进行权限设置",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        if (optimized) Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text("电池优化可能中断后台手势识别")
+                TextButton(onClick = { PermissionHelper.requestIgnoreBatteryOptimization(context) }) { Text("电池优化设置") }
             }
         }
+        EdgeCards(app, config, openEdge)
     }
 }
 
 @Composable
-private fun RuleSummaryCard(ruleSet: com.openswipe.rule.CompiledRuleSet) {
-    val edges = com.openswipe.overlay.Edge.entries
-    val activeEdges = edges.filter { ruleSet.hasRulesFor(it) }
-    val totalRules = ruleSet.totalRuleCount()
-    val edgeDetails = activeEdges.joinToString("、") { edge ->
-        "${edgeLabel(edge)}(${ruleSet.ruleCountFor(edge)})"
+internal fun EdgesScreen(app: OpenSwipeApp, config: GestureConfig, openEdge: (Edge) -> Unit) {
+    var presets by remember { mutableStateOf(false) }
+    Form {
+        EdgeCards(app, config, openEdge)
+        OutlinedButton(enabled = !config.configReadError, onClick = { presets = true }) { Text("应用预设") }
     }
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-        ) {
-            Text(
-                text = if (totalRules > 0) "${totalRules} 条手势规则生效中"
-                       else "无生效规则",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            if (activeEdges.isNotEmpty()) {
-                Text(
-                    text = "活跃边缘：$edgeDetails",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    if (presets) AlertDialog(onDismissRequest = { presets = false }, title = { Text("替换三边分区配置") },
+        text = { Column { RuleConfigViewModel.presets.forEach { (name, graph) ->
+            TextButton(onClick = { app.save { app.applyRules(graph) }; presets = false }) { Text(name) }
+        } } }, confirmButton = { TextButton(onClick = { presets = false }) { Text("取消") } })
+}
+
+@Composable
+private fun EdgeCards(app: OpenSwipeApp, config: GestureConfig, openEdge: (Edge) -> Unit) {
+    Edge.entries.forEach { edge ->
+        val group = config.edges.getValue(edge)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Toggle("${edgeLabel(edge)}边缘 · ${group.partitions.size} 个分区", group.enabled, !config.configReadError) {
+                    app.save { app.updateEdgeEnabled(edge, it) }
+                }
+                TextButton(onClick = { openEdge(edge) }) { Text("颜色、动作与分区") }
             }
-            Text(
-                text = "前往「规则配置」编辑手势规则",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

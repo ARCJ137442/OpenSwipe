@@ -15,6 +15,14 @@ import com.openswipe.service.GestureAccessibilityService
  */
 object PermissionHelper {
 
+    private fun openSettings(context: Context, intent: Intent) {
+        try {
+            context.startActivity(intent)
+        } catch (_: RuntimeException) {
+            android.widget.Toast.makeText(context, "无法打开此设置入口", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /**
      * 检查无障碍服务是否已启用。
      * 通过 AccessibilityManager 查询已启用的服务列表，匹配自身包名和类名。
@@ -41,7 +49,7 @@ object PermissionHelper {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        openSettings(context, intent)
     }
 
     /**
@@ -63,6 +71,6 @@ object PermissionHelper {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        openSettings(context, intent)
     }
 }

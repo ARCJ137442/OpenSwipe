@@ -12,6 +12,8 @@ import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
+import android.os.Build
+import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityEvent
 import androidx.core.content.ContextCompat
 import com.openswipe.OpenSwipeApp
@@ -37,8 +39,8 @@ class GestureAccessibilityService : AccessibilityService() {
     private lateinit var overlayManager: OverlayManager
     private lateinit var gestureEngine: GestureEngine
     private lateinit var actionDispatcher: ActionDispatcher
-    private var currentForegroundPackage: String? = null
-    private var currentWindowId: Int = -1
+    private val foreground = ForegroundWindow()
+    private val keepAlive = KeepAliveConnection()
 
     // Phase 1 保活增强: 1x1px 透明 overlay 窗口，提高进程优先级
     // 参考 reference implementation A11yService.useAliveOverlayView() 策略
@@ -54,29 +56,23 @@ class GestureAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        if (::gestureEngine.isInitialized) cleanup()
         instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
         serviceInfo = serviceInfo?.apply {
-            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOWS_CHANGED
             feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-            flags = AccessibilityServiceInfo.DEFAULT
-            notificationTimeout = 200L
+            flags = AccessibilityServiceInfo.DEFAULT or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+            notificationTimeout = 0L
         }
 
         val app = application as OpenSwipeApp
 
-        // 关键：如果规则尚未加载（EMPTY），在此同步加载
-        // 学习 reference implementation 的策略：onServiceConnected 必须是完整的自包含初始化
-        if (app.compiledRuleSet.value === com.openswipe.rule.CompiledRuleSet.EMPTY) {
-            app.ensureRulesLoadedSync()
-        }
-
         val configFlow = app.gestureConfigFlow
-        val compiledRuleSetFlow = app.compiledRuleSet
         overlayManager = OverlayManager(this, windowManager)
         actionDispatcher = ActionDispatcherImpl(this)
-        gestureEngine = GestureEngine(configFlow, actionDispatcher, overlayManager, compiledRuleSetFlow)
+        gestureEngine = GestureEngine(configFlow, actionDispatcher, overlayManager)
 
         gestureEngine.start()
         _serviceState.value = ServiceState.CONNECTED
@@ -92,11 +88,7 @@ class GestureAccessibilityService : AccessibilityService() {
         }
 
         // 启动前台保活服务 — 关键：防止进程被杀后不恢复
-        try {
-            ContextCompat.startForegroundService(
-                this, Intent(this, KeepAliveService::class.java)
-            )
-        } catch (_: Exception) { /* 静默处理，不阻塞核心功能 */ }
+        keepAlive.connect(this)
 
         // Phase 1 保活增强: 添加 1x1px 透明 overlay 窗口
         // 持有 TYPE_ACCESSIBILITY_OVERLAY 窗口使系统对进程有更高保护优先级
@@ -122,14 +114,18 @@ class GestureAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            val pkg = event.packageName?.toString() ?: return
-            val windowId = event.windowId
-            if (pkg != currentForegroundPackage || windowId != currentWindowId) {
-                currentForegroundPackage = pkg
-                currentWindowId = windowId
-                gestureEngine.onForegroundAppChanged(pkg)
+        if (!::gestureEngine.isInitialized) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
+            // Ignore the non-interactive feedback surface. Changes to the active
+            // application window cancel even between two windows of one package.
+            if (Build.VERSION.SDK_INT < 28 || (event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ACTIVE) != 0) {
+                val active = windows.firstOrNull { it.isActive && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
+                if (active != null) foreground.observeActiveId(active.id, gestureEngine::onForegroundAppChanged)
             }
+        } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            val pkg = event.packageName?.toString()
+            val windowId = event.windowId
+            foreground.observe(pkg, windowId, gestureEngine::onForegroundAppChanged)
         }
     }
 
@@ -140,7 +136,7 @@ class GestureAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        gestureEngine.onConfigurationChanged(newConfig)
+        if (::gestureEngine.isInitialized) gestureEngine.onConfigurationChanged()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -154,6 +150,7 @@ class GestureAccessibilityService : AccessibilityService() {
     }
 
     private fun cleanup() {
+        keepAlive.disconnect(this)
         if (screenReceiverRegistered) {
             try {
                 unregisterReceiver(screenOffReceiver)

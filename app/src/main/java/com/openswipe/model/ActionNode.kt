@@ -24,7 +24,7 @@ sealed interface ActionNode {
     data object SwitchLastApp : ActionNode {
         override val id = "switch_last_app"
         override val label = "切换上个应用"
-        override val minApi = 16
+        override val minApi = 24
     }
 
     // ═══ 系统控制 ═══
@@ -47,6 +47,37 @@ sealed interface ActionNode {
         override val id = "power_menu"
         override val label = "电源菜单"
         override val minApi = 21
+    }
+
+    data object Setting : ActionNode {
+        override val id = "settings"
+        override val label = "系统设置"
+        override val minApi = 16
+    }
+    data object Browser : ActionNode {
+        override val id = "browser"
+        override val label = "浏览器"
+        override val minApi = 16
+    }
+    data object PowerSummary : ActionNode {
+        override val id = "power_summary"
+        override val label = "电量使用"
+        override val minApi = 16
+    }
+    data object VoiceCommand : ActionNode {
+        override val id = "voice_command"
+        override val label = "语音指令"
+        override val minApi = 16
+    }
+    data object Dialer : ActionNode {
+        override val id = "dialer"
+        override val label = "拨号"
+        override val minApi = 16
+    }
+    data object DateTimeSettings : ActionNode {
+        override val id = "date_time_settings"
+        override val label = "日期与时间设置"
+        override val minApi = 16
     }
 
     // ═══ 面板 ═══
@@ -112,11 +143,18 @@ sealed interface ActionNode {
         override val minApi = 16
     }
 
+    fun unavailableReason(api: Int): String? = when {
+        api < minApi -> "需要 Android API $minApi 或更高版本"
+        this == ToggleFlashlight -> "当前版本不支持闪光灯"
+        else -> null
+    }
+
     companion object {
         val allFixed: List<ActionNode> by lazy {
             listOf(
                 Back, Home, Recents, SwitchLastApp,
                 LockScreen, Screenshot, SplitScreen, PowerMenu,
+                Setting, Browser, PowerSummary, VoiceCommand, Dialer, DateTimeSettings,
                 NotificationPanel, QuickSettings,
                 MediaPlayPause, MediaNext, MediaPrevious, VolumeUp, VolumeDown,
                 ToggleFlashlight,

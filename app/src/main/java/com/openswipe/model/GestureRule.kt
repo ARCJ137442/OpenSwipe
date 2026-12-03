@@ -3,9 +3,9 @@ package com.openswipe.model
 import java.util.UUID
 
 enum class TriggerMode {
-    /** 轻触即检测（触碰就响应） */
+    /** 接触跟踪兼容模式，移动后松手才执行主动作。 */
     TOUCH,
-    /** 滑动才触发（点击穿透到下层App） */
+    /** 向内滑动越过阈值后，松手执行匹配动作。 */
     SWIPE,
 }
 

@@ -26,9 +26,7 @@ class OverlayManager(
     fun removeWindow(tag: String) {
         windows.remove(tag)?.let { window ->
             try {
-                if (window.view.windowToken != null) {
-                    windowManager.removeView(window.view)
-                }
+                windowManager.removeViewImmediate(window.view)
             } catch (_: Exception) {
             }
         }

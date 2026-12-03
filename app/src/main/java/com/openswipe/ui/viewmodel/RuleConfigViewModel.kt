@@ -51,7 +51,7 @@ class RuleConfigViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch {
             val app = getApplication<Application>() as OpenSwipeApp
             val savedGraph = app.loadSavedRules()
-            if (savedGraph != null && savedGraph.rules.isNotEmpty()) {
+            if (savedGraph.rules.isNotEmpty()) {
                 _rules.value = savedGraph.rules
                 _appliedRules.value = savedGraph.rules
                 _activePresetName.value = null
@@ -149,7 +149,7 @@ class RuleConfigViewModel(application: Application) : AndroidViewModel(applicati
 
     companion object {
         fun isActionAvailable(action: ActionNode): Boolean {
-            return Build.VERSION.SDK_INT >= action.minApi
+            return action.unavailableReason(Build.VERSION.SDK_INT) == null
         }
 
         val presets: List<Pair<String, GestureRuleGraph>> = listOf(

@@ -15,7 +15,7 @@ import com.openswipe.overlay.Edge
  *   moveTo(0, touchY - halfSpan)
  *   cubicTo(stretch, touchY, stretch, touchY, 0, touchY + halfSpan)
  */
-class BezierStretchRenderer {
+class BezierStretchRenderer(private val density: Float) {
 
     private val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -24,7 +24,7 @@ class BezierStretchRenderer {
 
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = 6f
+        strokeWidth = 2f * density
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
         color = Color.WHITE
@@ -34,7 +34,7 @@ class BezierStretchRenderer {
     private val arrowPath = Path()
 
     /** 贝塞尔曲线高度半径（reference implementation 固定值） */
-    var halfSpan: Float = 180f
+    var halfSpan: Float = 60f * density
 
     /** 曲线填充颜色 */
     var curveColor: Int
@@ -58,7 +58,7 @@ class BezierStretchRenderer {
      * @param edge 拉伸方向：LEFT / RIGHT / BOTTOM
      * @param stretch 阻尼后的拉伸距离（px）
      * @param touchPosition 触摸位置（侧边为 Y 坐标，底部为 X 坐标）
-     * @param peak 峰值阈值（px），超过 peak/2 显示双箭头
+     * @param secondaryThreshold 当前分区的长滑阈值，正无穷表示单箭头
      * @param canvasWidth Canvas 宽度
      * @param canvasHeight Canvas 高度
      * @param arrowAlpha 箭头透明度 (0f-1f)
@@ -68,7 +68,7 @@ class BezierStretchRenderer {
         edge: Edge,
         stretch: Float,
         touchPosition: Float,
-        peak: Float,
+        secondaryThreshold: Float,
         canvasWidth: Float,
         canvasHeight: Float,
         arrowAlpha: Float = 1f,
@@ -77,7 +77,7 @@ class BezierStretchRenderer {
 
         drawBezierCurve(canvas, edge, stretch, touchPosition, canvasWidth, canvasHeight)
 
-        val isPrimary = stretch <= peak / 2f
+        val isPrimary = stretch < secondaryThreshold
         drawArrow(canvas, edge, stretch, touchPosition, isPrimary, canvasWidth, canvasHeight, arrowAlpha)
     }
 
@@ -89,19 +89,20 @@ class BezierStretchRenderer {
         w: Float,
         h: Float,
     ) {
+        val control = stretch * (4f / 3f) // Cubic maximum is 3/4 of the two equal control distances.
         curvePath.reset()
         when (edge) {
             Edge.LEFT -> {
                 curvePath.moveTo(0f, touchPos - halfSpan)
-                curvePath.cubicTo(stretch, touchPos, stretch, touchPos, 0f, touchPos + halfSpan)
+                curvePath.cubicTo(control, touchPos, control, touchPos, 0f, touchPos + halfSpan)
             }
             Edge.RIGHT -> {
                 curvePath.moveTo(w, touchPos - halfSpan)
-                curvePath.cubicTo(w - stretch, touchPos, w - stretch, touchPos, w, touchPos + halfSpan)
+                curvePath.cubicTo(w - control, touchPos, w - control, touchPos, w, touchPos + halfSpan)
             }
             Edge.BOTTOM -> {
                 curvePath.moveTo(touchPos - halfSpan, h)
-                curvePath.cubicTo(touchPos, h - stretch, touchPos, h - stretch, touchPos + halfSpan, h)
+                curvePath.cubicTo(touchPos, h - control, touchPos, h - control, touchPos + halfSpan, h)
             }
         }
         curvePath.close()
@@ -111,9 +112,7 @@ class BezierStretchRenderer {
     /**
      * 箭头指示器（矢量 Path，分辨率无关）。
      *
-     * reference implementation 阈值逻辑：
-     *   stretch > halfPeak → 双箭头（副动作）
-     *   stretch <= halfPeak → 单箭头（主动作）
+     * 单箭头与双箭头分别提示主动作与次动作。
      */
     private fun drawArrow(
         canvas: Canvas,
@@ -125,9 +124,9 @@ class BezierStretchRenderer {
         h: Float,
         alpha: Float,
     ) {
-        val arrowSize = 24f
+        val arrowSize = minOf(9f * density, stretch * 0.65f)
         // 箭头位置：stretch / 6（reference implementation 的图标位置公式）
-        val arrowPos = stretch / 6f
+        val arrowPos = stretch / 3f
 
         val cx: Float
         val cy: Float

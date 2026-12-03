@@ -4,272 +4,147 @@ import android.content.Context
 import android.graphics.Point
 import android.os.Build
 import android.util.DisplayMetrics
-import android.util.TypedValue
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.WindowManager
 import com.openswipe.action.ActionDispatcher
+import com.openswipe.action.ActionResult
+import com.openswipe.feedback.ActionFeedback
 import com.openswipe.feedback.FeedbackView
-import com.openswipe.model.ActionNode
-import com.openswipe.overlay.Edge
-import com.openswipe.overlay.EdgeSensorView
-import com.openswipe.overlay.OverlayManager
-import com.openswipe.overlay.OverlayWindowFactory
-import com.openswipe.rule.CompiledRuleSet
-import com.openswipe.rule.CompiledSection
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import com.openswipe.model.*
+import com.openswipe.overlay.*
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.launch
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
-/**
- * Owns the edge sensor windows, the single active gesture session and the
- * full-screen feedback surface.
- *
- * A/B pilot invariants:
- * - rules are compiled per section and bound at DOWN;
- * - one session may produce at most one action;
- * - SWIPE only acts on a genuinely inward pull beyond the damped threshold;
- * - short pulls, edge scrolls, multi-touch, CANCEL and foreground changes
- *   produce zero actions;
- * - no synthetic tap replay is ever dispatched.
- */
 class GestureEngine(
     private val configFlow: StateFlow<GestureConfig>,
     private val actionDispatcher: ActionDispatcher,
-    private val overlayManager: OverlayManager,
-    private val compiledRuleSetFlow: StateFlow<CompiledRuleSet>,
+    private val overlays: OverlayManager,
 ) {
-    private var scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-    private var currentConfig: GestureConfig = configFlow.value
-    private var currentRuleSet: CompiledRuleSet? = null
-    private var started = false
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val context = overlays.context
+    private val effects = ActionFeedback(context)
+    private val sensors = mutableMapOf<Edge, MutableList<String>>()
+    private var owner: EdgeGestureDetector? = null
+    private var feedback: FeedbackView? = null
+    private var current = GestureConfig()
 
-    private val tokenSource = AtomicLong()
-    private val sensors = mutableListOf<SensorBinding>()
-    private var feedbackView: FeedbackView? = null
-    private var activeToken: Long? = null
-
-    private val sessionListener = object : GestureSessionListener {
-        override fun onSessionStart(token: Long): Boolean {
-            if (activeToken != null) {
-                // A second touch anywhere invalidates the first session.
-                cancelActiveSession()
-                return false
-            }
-            activeToken = token
+    private val listener = object : GestureSessionListener {
+        override fun claim(owner: EdgeGestureDetector): Boolean {
+            if (this@GestureEngine.owner != null) { cancelActiveSession(); return false }
+            clearFeedback()
+            this@GestureEngine.owner = owner
             return true
         }
 
-        override fun onSessionProgress(token: Long, edge: Edge, rawX: Float, rawY: Float, inwardPx: Float) {
-            if (activeToken != token) return
-            val peak = currentConfig.peakThreshold.coerceAtLeast(1f)
-            val stretch = SwipeDecision.damped(inwardPx, currentConfig.dampingFactor)
-                .coerceIn(0f, peak)
-            feedbackView?.updateGestureState(edge, rawX, rawY, stretch, peak, true)
+        override fun progress(edge: Edge, x: Float, y: Float, stretch: Float, part: PartitionConfig) {
+            if (!current.feedbackEnabled || stretch <= 0f) { clearFeedback(); return }
+            val surface = feedback ?: run {
+                val window = OverlayWindowFactory.createFeedbackWindow(context)
+                if (!overlays.addWindow("feedback", window)) return
+                (window.view as FeedbackView).also { feedback = it }
+            }
+            surface.curveColor = part.color
+            surface.secondaryThreshold = if (part.triggerMode == TriggerMode.SWIPE && part.secondary != ActionNode.NoAction)
+                part.secondaryDistancePx.coerceAtLeast(current.minSwipeThresholdPx + 1f) else Float.POSITIVE_INFINITY
+            surface.updateGestureState(edge, x, y, stretch.coerceAtMost(current.peakThreshold), current.peakThreshold, true)
         }
 
-        override fun onSessionRelease(token: Long) {
-            if (activeToken != token) return
-            activeToken = null
-            feedbackView?.release()
+        override fun release(owner: EdgeGestureDetector, action: ActionNode?) {
+            if (owner !== this@GestureEngine.owner) return
+            this@GestureEngine.owner = null
+            if (configFlow.value != current) { clearFeedback(); return }
+            val surface = feedback
+            surface?.release { if (feedback === surface) clearFeedback() }
+            if (action == null || action == ActionNode.NoAction) return
+            val settings = current
+            scope.launch {
+                val result = try { actionDispatcher.dispatch(action) } catch (_: SecurityException) { return@launch }
+                if (result == ActionResult.Success) effects.onExecuted(settings.soundEnabled, settings.vibrationMs)
+            }
         }
 
-        override fun onSessionCancel(token: Long) {
-            if (activeToken != token) return
-            activeToken = null
-            feedbackView?.cancel()
-        }
-
-        override fun onSessionAction(token: Long, action: ActionNode) {
-            if (activeToken != token) return
-            scope.launch { actionDispatcher.dispatch(action) }
+        override fun cancelled(owner: EdgeGestureDetector) {
+            if (this@GestureEngine.owner === owner) {
+                this@GestureEngine.owner = null
+                clearFeedback()
+            }
         }
     }
 
     fun start() {
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-        scope.launch {
-            combine(configFlow, compiledRuleSetFlow) { config, ruleSet -> config to ruleSet }
-                .collect { (newConfig, newRuleSet) ->
-                    val old = currentConfig
-                    currentConfig = newConfig
-                    val rulesChanged = newRuleSet !== currentRuleSet
-                    currentRuleSet = newRuleSet
-                    if (!started) {
-                        started = true
-                        rebuildOverlays(newRuleSet)
-                    } else if (rulesChanged
-                        || old.edgeTriggerWidthDp != newConfig.edgeTriggerWidthDp
-                        || old.bottomTriggerHeightDp != newConfig.bottomTriggerHeightDp
-                    ) {
-                        rebuildOverlays(newRuleSet)
-                    } else if (old.feedbackEnabled != newConfig.feedbackEnabled) {
-                        if (newConfig.feedbackEnabled) {
-                            ensureFeedbackWindow()
-                        } else {
-                            cancelActiveSession()
-                            removeFeedbackWindow()
-                        }
-                    }
-                }
-        }
+        scope.launch { configFlow.collect { applyConfig(it) } }
     }
 
-    fun stop() {
+    private fun applyConfig(next: GestureConfig, force: Boolean = false) {
+        if (!force && current == next) return
         cancelActiveSession()
-        overlayManager.removeAll()
-        sensors.clear()
-        feedbackView = null
-        scope.cancel()
-        started = false
-        currentRuleSet = null
-    }
-
-    fun onForegroundAppChanged(packageName: String) {
-        // B pilot: any foreground change invalidates the in-flight session.
-        // Per-app rule profiles are C, not part of this pilot.
-        cancelActiveSession()
-    }
-
-    fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        cancelActiveSession()
-        currentRuleSet?.let { rebuildOverlays(it) }
-    }
-
-    /** Called by the service on CANCEL/SCREEN_OFF/lifecycle boundaries. */
-    fun cancelActiveSession() {
-        activeToken = null
-        sensors.forEach { it.detector.cancel() }
-        feedbackView?.cancel()
-    }
-
-    private fun rebuildOverlays(ruleSet: CompiledRuleSet) {
-        cancelActiveSession()
-        overlayManager.removeAll()
-        sensors.clear()
-        feedbackView = null
-
-        val metrics = overlayManager.context.resources.displayMetrics
-        val screen = screenSize()
-        val edgeWidthPx = dpToPx(currentConfig.edgeTriggerWidthDp, metrics)
-        val bottomHeightPx = dpToPx(currentConfig.bottomTriggerHeightDp, metrics)
-        val slop = ViewConfiguration.get(overlayManager.context).scaledTouchSlop
-        val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
-
+        val previous = current
+        current = next
+        val size = screenSize()
         for (edge in Edge.entries) {
-            val sections = ruleSet.sectionsFor(edge)
-            sections.forEachIndexed { index, section ->
-                addSensor(
-                    edge = edge,
-                    section = section,
-                    index = index,
-                    screen = screen,
-                    edgeWidthPx = edgeWidthPx,
-                    bottomHeightPx = bottomHeightPx,
-                    slop = slop,
-                    longPressTimeout = longPressTimeout,
-                )
+            val globalChanged = previous.ready != next.ready || previous.serviceEnabled != next.serviceEnabled
+            val thicknessChanged = if (edge == Edge.BOTTOM) previous.bottomTriggerHeightDp != next.bottomTriggerHeightDp
+                else previous.edgeTriggerWidthDp != next.edgeTriggerWidthDp
+            if (!force && !globalChanged && !thicknessChanged && previous.edges[edge] == next.edges[edge]) continue
+            sensors.remove(edge)?.forEach(overlays::removeWindow)
+            val group = next.edges[edge] ?: continue
+            if (!next.ready || !next.serviceEnabled || !group.enabled) continue
+            for ((index, part) in group.partitions.withIndex()) {
+                if (part.enabled) addSensor(group, index, part, size)
             }
         }
-
-        if (currentConfig.feedbackEnabled && sensors.isNotEmpty()) {
-            ensureFeedbackWindow()
-        }
     }
 
-    private fun addSensor(
-        edge: Edge,
-        section: CompiledSection,
-        index: Int,
-        screen: Point,
-        edgeWidthPx: Int,
-        bottomHeightPx: Int,
-        slop: Int,
-        longPressTimeout: Long,
-    ) {
+    fun cancelActiveSession() { owner?.cancel(); clearFeedback() }
+    fun onForegroundAppChanged() = cancelActiveSession()
+    fun onConfigurationChanged() = applyConfig(current, force = true)
+
+    fun stop() {
+        scope.cancel()
+        cancelActiveSession()
+        overlays.removeAll()
+        sensors.clear()
+    }
+
+    private fun clearFeedback() {
+        val old = feedback ?: return
+        feedback = null
+        old.cancel()
+        overlays.removeWindow("feedback")
+    }
+
+    private fun addSensor(group: EdgeConfig, index: Int, part: PartitionConfig, size: Point) {
+        val edge = group.edge
         val side = edge != Edge.BOTTOM
-        val length = if (side) screen.y else screen.x
-        if (length <= 0) return
-        val startPx = (section.start * length).roundToInt().coerceIn(0, length)
-        val endPx = (section.end * length).roundToInt().coerceIn(0, length)
-        if (endPx <= startPx) return
-
-        val width = if (side) edgeWidthPx else endPx - startPx
-        val height = if (side) endPx - startPx else bottomHeightPx
-        val offset = startPx
-        if (width <= 0 || height <= 0) return
-
-        val detector = EdgeGestureDetector(
-            edge = edge,
-            section = section,
-            config = currentConfig,
-            scaledTouchSlop = slop,
-            longPressTimeoutMs = longPressTimeout,
-            tokenSource = tokenSource,
-            listener = sessionListener,
-        )
-        val listener = object : EdgeSensorView.OnEdgeTouchListener {
-            override fun onEdgeTouch(edge: Edge, event: MotionEvent): Boolean =
-                detector.onTouchEvent(event)
-        }
-        val window = OverlayWindowFactory.createEdgeSensor(
-            context = overlayManager.context,
-            edge = edge,
-            widthPx = width,
-            heightPx = height,
-            offsetPx = offset,
-            onTouchListener = listener,
-        )
-        val tag = "sensor_${edge.name.lowercase()}_${index}_${section.ruleId}"
-        if (overlayManager.addWindow(tag, window)) {
-            sensors += SensorBinding(tag, edge, section, detector)
-        }
-    }
-
-    private fun ensureFeedbackWindow() {
-        if (feedbackView != null) return
-        val window = OverlayWindowFactory.createFeedbackWindow(overlayManager.context)
-        if (overlayManager.addWindow(FEEDBACK_TAG, window)) {
-            feedbackView = window.view as? FeedbackView
-            feedbackView?.peakThreshold = currentConfig.peakThreshold
-        }
-    }
-
-    private fun removeFeedbackWindow() {
-        overlayManager.removeWindow(FEEDBACK_TAG)
-        feedbackView = null
+        val length = if (side) size.y else size.x
+        // Integer pixel p belongs to i when i/N <= p/length < (i+1)/N.
+        val start = group.pixelBoundary(index, length)
+        val end = group.pixelBoundary(index + 1, length)
+        if (end <= start) return
+        val density = context.resources.displayMetrics.density
+        val width = if (side) (current.edgeTriggerWidthDp * density).roundToInt() else end-start
+        val height = if (side) end-start else (current.bottomTriggerHeightDp * density).roundToInt()
+        val detector = EdgeGestureDetector(edge, part, current, ViewConfiguration.get(context).scaledTouchSlop,
+            ViewConfiguration.getLongPressTimeout().toLong(), listener)
+        val tag = "sensor_${edge.name}_$index"
+        val window = OverlayWindowFactory.createEdgeSensor(context, edge, width, height, start,
+            object : EdgeSensorView.OnEdgeTouchListener {
+                override fun onEdgeTouch(edge: Edge, event: MotionEvent) = detector.onTouchEvent(event)
+            })
+        if (overlays.addWindow(tag, window)) sensors.getOrPut(edge) { mutableListOf() }.add(tag)
     }
 
     private fun screenSize(): Point {
-        val windowManager = overlayManager.context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val bounds = windowManager.currentWindowMetrics.bounds
-            Point(bounds.width(), bounds.height())
-        } else {
-            val metrics = DisplayMetrics()
-            @Suppress("DEPRECATION")
-            windowManager.defaultDisplay.getRealMetrics(metrics)
-            Point(metrics.widthPixels, metrics.heightPixels)
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bounds = wm.currentWindowMetrics.bounds
+            return Point(bounds.width(), bounds.height())
         }
-    }
-
-    private fun dpToPx(dp: Float, metrics: DisplayMetrics): Int =
-        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, dp, metrics).roundToInt()
-
-    private data class SensorBinding(
-        val tag: String,
-        val edge: Edge,
-        val section: CompiledSection,
-        val detector: EdgeGestureDetector,
-    )
-
-    companion object {
-        private const val FEEDBACK_TAG = "feedback"
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        wm.defaultDisplay.getRealMetrics(metrics)
+        return Point(metrics.widthPixels, metrics.heightPixels)
     }
 }

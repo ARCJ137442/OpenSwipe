@@ -2,14 +2,18 @@ package com.openswipe.ui.util
 
 import com.openswipe.model.ActionNode
 
-/**
- * Shared action category definitions used by ActionPickerDialog and AddRuleDialog.
- */
-fun actionCategories(actions: List<ActionNode> = ActionNode.allFixed()): List<Pair<String, List<ActionNode>>> = listOf(
-    "系统导航" to actions.filter { it is ActionNode.Back || it is ActionNode.Home || it is ActionNode.Recents || it is ActionNode.SwitchLastApp },
-    "系统控制" to actions.filter { it is ActionNode.LockScreen || it is ActionNode.Screenshot || it is ActionNode.SplitScreen || it is ActionNode.PowerMenu },
-    "面板" to actions.filter { it is ActionNode.NotificationPanel || it is ActionNode.QuickSettings },
-    "媒体" to actions.filter { it is ActionNode.MediaPlayPause || it is ActionNode.MediaNext || it is ActionNode.MediaPrevious || it is ActionNode.VolumeUp || it is ActionNode.VolumeDown },
-    "硬件" to actions.filter { it is ActionNode.ToggleFlashlight },
-    "其他" to actions.filter { it is ActionNode.NoAction },
-)
+fun actionCategories(actions: List<ActionNode> = ActionNode.allFixed()): List<Pair<String, List<ActionNode>>> {
+    val grouped = actions.groupBy { action ->
+        when (action) {
+            ActionNode.Back, ActionNode.Home, ActionNode.Recents, ActionNode.SwitchLastApp,
+            ActionNode.SplitScreen, ActionNode.NoAction -> "系统导航"
+            ActionNode.Setting, ActionNode.PowerSummary, ActionNode.DateTimeSettings,
+            ActionNode.LockScreen, ActionNode.Screenshot, ActionNode.PowerMenu, ActionNode.ToggleFlashlight -> "系统设置"
+            ActionNode.NotificationPanel, ActionNode.QuickSettings -> "面板"
+            ActionNode.MediaPlayPause, ActionNode.MediaNext, ActionNode.MediaPrevious,
+            ActionNode.VolumeUp, ActionNode.VolumeDown -> "媒体"
+            ActionNode.Browser, ActionNode.Dialer, ActionNode.VoiceCommand, is ActionNode.LaunchApp -> "应用"
+        }
+    }
+    return listOf("系统导航", "系统设置", "面板", "媒体", "应用").map { it to grouped[it].orEmpty() }
+}

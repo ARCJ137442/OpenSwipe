@@ -16,13 +16,14 @@ import kotlin.math.pow
  */
 class FeedbackView(context: Context) : View(context) {
 
-    private val renderer = BezierStretchRenderer()
+    private val renderer = BezierStretchRenderer(resources.displayMetrics.density)
     private var animator: ValueAnimator? = null
     private var animationGeneration = 0
     private var originX = 0f
     private var originY = 0f
     private var animationAlpha = 1f
 
+    var secondaryThreshold: Float = Float.POSITIVE_INFINITY
     var edge: Edge = Edge.LEFT
 
     var stretchDistance: Float = 0f
@@ -123,11 +124,12 @@ class FeedbackView(context: Context) : View(context) {
     }
 
     /** Animate the current stretch to zero over 160 ms. */
-    fun release() {
+    fun release(onFinished: () -> Unit) {
         animator?.cancel()
         val start = stretchDistance
         if (!isActive || start < 0.5f) {
             hide()
+            onFinished()
             return
         }
         val generation = ++animationGeneration
@@ -147,6 +149,7 @@ class FeedbackView(context: Context) : View(context) {
                     if (generation == animationGeneration) {
                         animator = null
                         hide()
+                        onFinished()
                     }
                 }
             })
@@ -177,7 +180,7 @@ class FeedbackView(context: Context) : View(context) {
             edge = edge,
             stretch = stretchDistance,
             touchPosition = touchPosition,
-            peak = peakThreshold,
+            secondaryThreshold = secondaryThreshold,
             canvasWidth = width.toFloat(),
             canvasHeight = height.toFloat(),
             arrowAlpha = arrowAlpha,
