@@ -55,6 +55,11 @@ build: bump version to 1.3.0 (5)
 - Keep roles separate (main development, architecture/performance review, functional debug, UI design). Do not collapse multiple models into one author.
 - Link the disclosure from release notes. Disclosure does not change the MIT license or human responsibility for decisions and acceptance.
 
+## Independent product wording
+
+- Public docs, code comments, and release notes must not name third-party apps or describe reverse-engineering. Describe OpenSwipe's own behavior, compatibility boundaries, and Android platform facts.
+- Self-contained rationale is preferred: a comment should explain why the code works this way, not which other product inspired it.
+
 ## Branches and delivery
 
 - Development lands on a work branch/`dev`; `main` receives only verified, mature releases.
