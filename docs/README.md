@@ -24,7 +24,7 @@
 - **KNOWN-LIMITATIONS**：当前版本真实做不到或只能尽力而为的事。
 - **CHANGELOG**：已经随版本交付的变化，不写未来计划。
 - **CONTRIBUTING**：版本、提交、分支、设计默认值与 AI 披露规则。
-- **AI-USAGE**：AI 参与的时间、角色、模型与披露规范。
+- **AI-USAGE**：AI 参与的时间、角色、模型、各 Harness 的自证方法与披露规范。
 - **archive/**：历史材料，只用于追溯，不作为当前事实。
 
 同一件事只在一个地方维护：功能状态进 ROADMAP，已交付历史进 CHANGELOG，当前行为进 ARCHITECTURE，边界进 KNOWN-LIMITATIONS。

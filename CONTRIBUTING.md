@@ -49,7 +49,9 @@ build: bump version to 1.3.0 (5)
 ## AI usage disclosure
 
 - The canonical record is [docs/AI-USAGE.md](docs/AI-USAGE.md). Update it for every release or milestone when the model, role, or time range changes.
-- Record the period, role, and model as reported by the maintainer. If the exact version is uncertain, say so and keep the stated default; do not infer a model from commits, authors, or tooling.
+- **Before every commit/push**, update the disclosure with the maintainer-provided model or a model field directly returned by the harness. Do not infer the model from the harness brand.
+- The approved policy is **direct fields only, public disclosure minimized**. If the harness exposes only an internal routing identifier, record “underlying model not disclosed / unknown” without copying the identifier into public docs; do not resolve it through local gateway config or usage logs, and do not guess.
+- Record the period, role, and model as reported by the maintainer. If the exact version is uncertain, say so and keep the stated default.
 - Keep roles separate (main development, architecture/performance review, functional debug, UI design). Do not collapse multiple models into one author.
 - Link the disclosure from release notes. Disclosure does not change the MIT license or human responsibility for decisions and acceptance.
 
