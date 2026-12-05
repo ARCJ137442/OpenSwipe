@@ -49,7 +49,7 @@ internal class EdgeGestureDetector(
         // Do NOT test FLAG_IS_ACCESSIBILITY_EVENT (0x800): it is not service-specific,
         // and other accessibility services / OEM input handling can put it on the
         // user's real gesture. Checking it made every edge swipe show as IGNORED
-        // with touches=0 while edge-gesture implementation works alongside the same services.
+        // with touches=0 even though the same physical touch was valid.
         if (listener.replayInProgress) {
             if (stream != null) cancel()
             if (event.actionMasked == MotionEvent.ACTION_DOWN) {

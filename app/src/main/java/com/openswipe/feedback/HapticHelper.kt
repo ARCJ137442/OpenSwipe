@@ -11,7 +11,7 @@ import android.view.View
 /**
  * 振动反馈工具类。
  *
- * 三个触发时机（来自 reference implementation/community notes 分析）：
+ * 三个触发时机：
  * 1. 触摸进入触发区域 → LIGHT
  * 2. 跨越 halfPeak 阈值（单→双箭头）→ MEDIUM
  * 3. 释放执行动作 → HEAVY
@@ -54,7 +54,7 @@ object HapticHelper {
 
     /**
      * 通过 Vibrator 直接振动（当没有 View 可用时）。
-     * community notes 的自定义振动方案。
+     * 自定义振动方案。
      */
     fun performHaptic(context: Context, type: HapticType) {
         val vibrator = getVibrator(context) ?: return

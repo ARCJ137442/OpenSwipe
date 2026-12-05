@@ -34,7 +34,7 @@ internal fun SettingsScreen(app: OpenSwipeApp, config: GestureConfig, wallpaperS
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
     Form {
-        SectionTitle("手势识别（高级）", "以下都是默认值而非上限：默认来自 edge-gesture implementation 的静态分析几何与实测；可随时调整，也可一键恢复。")
+        SectionTitle("手势识别（高级）", "以下都是默认值而非上限：默认来自本项目的实机验证与保守取值；可随时调整，也可一键恢复。")
         SettingSlider("滑动阻尼", config.dampingFactor, GestureDefaults.DAMPING_RANGE, 29, "×",
             "原始内向位移除以阻尼，得到用于判定的距离。默认 2；调大要划得更远、误触更少，调小更灵敏。") {
             app.save { app.updateDampingFactor((it * 10).roundToInt() / 10f) }
