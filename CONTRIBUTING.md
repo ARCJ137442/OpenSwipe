@@ -9,7 +9,7 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 - **PATCH** — bug fixes only; no new capability.
 
 `versionCode` increases by one for every shipped build; `versionName` is `MAJOR.MINOR.PATCH`.
-The current development version is **1.3.0** (`versionCode` 5); the last mature line is 1.2.0.
+**1.3.0** (`versionCode` 5) was released on 2026-12-05. The next development line is **1.4.0**; the last mature line before it is 1.3.0.
 
 When a feature and a fix ship together, the feature determines the minor bump. Do not label a feature release as a patch.
 
@@ -38,6 +38,13 @@ build: bump version to 1.3.0 (5)
 - A commit that adds a capability is `feat` and must carry the minor-version bump in the same release.
 - A commit that only repairs behavior is `fix`.
 - Configuration/format migrations are `feat` (or `refactor` if no user-visible capability), and must document backward compatibility.
+
+## Configurable behavior
+
+- Prefer a stable configurable option with a recommended default over forcing a binary choice. Record the recommended default and make it restorable.
+- Do not introduce fixed enum caps for partition/route/action/distance-slice counts unless an objective limit exists. Document the limit and keep a “custom” path with progressive disclosure; the default UI should stay simple.
+- “Primary/secondary” is a legacy name for two default distance slices. New behavior is modeled as **distance slice → action bundle**, not as a fixed pair of action fields.
+- Do not add a preference option that bypasses authorization, data integrity, or platform capability.
 
 ## Branches and delivery
 

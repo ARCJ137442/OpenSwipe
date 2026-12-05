@@ -6,19 +6,21 @@ No ads · No tracking · Fully open-source · Free forever
 
 **English** | [中文](README.md)
 
+[Docs](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Known limitations](KNOWN-LIMITATIONS.md)
+
 ---
 
 ### Features
 
 | Category | Feature | Status |
 |----------|---------|--------|
-| **Rule Engine** | Bipartite-graph gesture rule engine (Trigger → Action configurable mapping) | ✅ |
-| **Rule Control** | Enable/disable each rule independently | ✅ |
+| **Gesture Engine** | Partition-based engine (trigger segment → action; swipe or nudge, independent bindings) | ✅ |
+| **Segment Control** | Enable/disable each segment, its actions and feedback color | ✅ |
 | **Trigger Mode** | Swipe or nudge per segment; choose inward-only or legacy any-direction nudges | ✅ |
-| **Persistence** | Rule persistence via DataStore | ✅ |
+| **Persistence** | DataStore; current format v3, read failures fall back safely | ✅ |
 | **Presets** | Built-in presets (iOS-style / Android Classic / Media Control) | ✅ |
-| **Edge Segments** | 1–4 segments per side and 1–3 at the bottom, with independent actions, toggles, and feedback colors | ✅ |
-| **System Actions** | 18 system actions available | ✅ |
+| **Edge Segments** | Configurable segments per edge; 1.3.0 caps at 4 per side / 3 at the bottom, 1.4.0 removes the fixed caps | ✅ |
+| **System Actions** | Back/home/recents, lock, screenshot, split screen, media and volume, and more | ✅ |
 | **Custom Actions** | HTTP requests (method/URL/headers/body/timeout/redirects) and local notifications per segment | ✅ |
 | **Edge Config** | Per-edge trigger width & height | ✅ |
 | **Developer Overlay** | Live trigger bands, touch trail, verdict and state HUD; all non-touchable | ✅ |
@@ -50,10 +52,11 @@ The defaults are **20dp** on the left/right and **10dp** at the bottom, with eac
 com.openswipe/
 ├── service/     → AccessibilityService + keep-alive + auto-start on boot
 ├── overlay/     → TYPE_ACCESSIBILITY_OVERLAY window management
-├── gesture/     → State-machine gesture detection engine
-├── rule/        → Bipartite-graph rule engine (Trigger ↔ Action mapping)
-├── action/      → Sealed class action dispatch (18 system actions)
-├── feedback/    → Bézier curve stretch + haptic feedback
+├── gesture/     → edge detection, verdicts, touch replay
+├── rule/        → legacy rule graph (migration/compatibility only)
+├── action/      → system actions + user HTTP/notification actions
+├── diag/        → runtime log and diagnostics
+├── feedback/    → Bézier stretch + haptic feedback
 └── ui/          → Jetpack Compose Material3
 ```
 
@@ -80,19 +83,7 @@ Requirements: Android Studio 2024.2+ · JDK 21 · Android SDK 35
 
 ### Roadmap
 
-- [x] MVP: Left / Right / Bottom gesture navigation
-- [x] Independent toggle + real-time effect
-- [x] Adjustable bottom height + nudge/swipe modes
-- [x] Bipartite-graph rule engine with configurable mapping
-- [x] Rule persistence + per-rule enable/disable
-- [x] Preset schemes (iOS-style / Android Classic / Media Control)
-- [x] Bottom 3-segment zones with independent actions
-- [x] 18 system actions
-- [x] Edge map, draft editor, and isolated swipe practice
-- [x] Brand vector icon
-- [ ] Bézier curve visual feedback ([#3](https://github.com/ARCJ137442/OpenSwipe/issues/3))
-- [ ] Per-app configuration
-- [ ] F-Droid listing
+Current release: **1.3.0** (2026-12-05). Future plans and status are maintained only in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ### License
 
@@ -100,6 +91,6 @@ Requirements: Android Studio 2024.2+ · JDK 21 · Android SDK 35
 
 ---
 
-> Last updated: 2026-03-31
+> Last updated: 2026-12-05
 
 > ✨ *DIY your gesture navigation — open source saves the world* 🚀
