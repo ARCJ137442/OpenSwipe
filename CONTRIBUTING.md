@@ -9,7 +9,7 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 - **PATCH** — bug fixes only; no new capability.
 
 `versionCode` increases by one for every shipped build; `versionName` is `MAJOR.MINOR.PATCH`.
-The current development version is **1.3.0** (`versionCode` 5); the last mature line is 1.2.0.
+**1.3.0** (`versionCode` 5) was released on 2026-12-05. The next development line is **1.4.0**; the last mature line before it is 1.3.0.
 
 When a feature and a fix ship together, the feature determines the minor bump. Do not label a feature release as a patch.
 
@@ -38,6 +38,22 @@ build: bump version to 1.3.0 (5)
 - A commit that adds a capability is `feat` and must carry the minor-version bump in the same release.
 - A commit that only repairs behavior is `fix`.
 - Configuration/format migrations are `feat` (or `refactor` if no user-visible capability), and must document backward compatibility.
+
+## Configurable behavior
+
+- Prefer a stable configurable option with a recommended default over forcing a binary choice. Record the recommended default and make it restorable.
+- Do not introduce fixed enum caps for partition/route/action/distance-slice counts unless an objective limit exists. Document the limit and keep a “custom” path with progressive disclosure; the default UI should stay simple.
+- “Primary/secondary” is a legacy name for two default distance slices. New behavior is modeled as **distance slice → action bundle**, not as a fixed pair of action fields.
+- Do not add a preference option that bypasses authorization, data integrity, or platform capability.
+
+## AI usage disclosure
+
+- The canonical record is [docs/AI-USAGE.md](docs/AI-USAGE.md). Update it for every release or milestone when the model, role, or time range changes.
+- **Before every commit/push**, update the disclosure with the maintainer-provided model or a model field directly returned by the harness. Do not infer the model from the harness brand.
+- The approved policy is **direct fields only, public disclosure minimized**. If the harness exposes only an internal routing identifier, record “underlying model not disclosed / unknown” without copying the identifier into public docs; do not resolve it through local gateway config or usage logs, and do not guess.
+- Record the period, role, and model as reported by the maintainer. If the exact version is uncertain, say so and keep the stated default.
+- Keep roles separate (main development, architecture/performance review, functional debug, UI design). Do not collapse multiple models into one author.
+- Link the disclosure from release notes. Disclosure does not change the MIT license or human responsibility for decisions and acceptance.
 
 ## Branches and delivery
 
