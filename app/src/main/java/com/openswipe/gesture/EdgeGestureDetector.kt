@@ -1,157 +1,141 @@
 package com.openswipe.gesture
 
 import android.view.MotionEvent
-import com.openswipe.gesture.model.GestureResult
-import com.openswipe.gesture.model.SwipeDirection
-import com.openswipe.gesture.model.TouchState
-import com.openswipe.model.TriggerMode
+import android.view.View
+import com.openswipe.model.ActionNode
+import com.openswipe.model.EdgeConfig
+import com.openswipe.model.PartitionConfig
 import com.openswipe.overlay.Edge
-import kotlin.math.abs
+import com.openswipe.diag.Diag
 
-class EdgeGestureDetector(
-    private val edge: Edge,
+internal interface GestureSessionListener {
+    val replayInProgress: Boolean
+    fun claim(owner: EdgeGestureDetector): Boolean
+    fun progress(edge: Edge, x: Float, y: Float, stretch: Float, part: PartitionConfig)
+    fun release(owner: EdgeGestureDetector, action: ActionNode)
+    fun replay(owner: EdgeGestureDetector, source: View, touch: TouchReplay)
+    fun cancelled(owner: EdgeGestureDetector)
+    fun debug(edge: Edge, x: Float, y: Float, phase: String, detail: String)
+}
+
+/** One detector per edge; the DOWN position binds the partition for the whole stream. */
+internal class EdgeGestureDetector(
+    private val group: EdgeConfig,
     private val config: GestureConfig,
-    private val scaledTouchSlop: Int,
-    private val onGestureResult: (GestureResult) -> Unit,
-    private val triggerMode: TriggerMode = TriggerMode.TOUCH,
-    private val onReplayTap: ((Float, Float) -> Unit)? = null,
+    private val alongStart: Int,
+    private val edgeLength: Int,
+    private val slop: Int,
+    private val holdMs: Long,
+    private val listener: GestureSessionListener,
 ) {
-    private var state = GestureState.IDLE
-    private val touchState = TouchState()
+    private val edge = group.edge
+    private data class Stream(
+        val pointer: Int,
+        val downTime: Long,
+        val part: PartitionConfig,
+        val session: PartitionSession,
+        val trace: TouchTrace,
+    ) {
+        fun sample(point: ScreenPoint, time: Long) {
+            trace.add(point)
+            session.move(point.x - trace.start.x, point.y - trace.start.y, time - downTime)
+        }
+    }
 
-    fun onTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> handleDown(event)
-            MotionEvent.ACTION_MOVE -> handleMove(event)
-            MotionEvent.ACTION_UP -> handleUp(event)
-            MotionEvent.ACTION_CANCEL -> reset()
+    private var stream: Stream? = null
+
+    fun onTouchEvent(source: View, event: MotionEvent): Boolean {
+        // Self-injection protection is the replay queue plus FLAG_NOT_TOUCHABLE.
+        // Do NOT test FLAG_IS_ACCESSIBILITY_EVENT (0x800): it is not service-specific,
+        // and other accessibility services / OEM input handling can put it on the
+        // user's real gesture. Checking it made every edge swipe show as IGNORED
+        // with touches=0 while edge-gesture implementation works alongside the same services.
+        if (listener.replayInProgress) {
+            if (stream != null) cancel()
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                Diag.w("Replay", "$edge ignored synthetic/real DOWN while replaying (flags=0x${event.flags.toString(16)})")
+            }
+            listener.debug(edge, event.rawX, event.rawY, "IGNORED",
+                "replayBusy action=${event.actionMasked} flags=0x${event.flags.toString(16)}")
+            return true
+        }
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            if (stream != null) { cancel(); return true }
+            if (event.pointerCount != 1) return true
+            if (!listener.claim(this)) return true
+            // Use screen coordinates: the sensor window is inset by system bars,
+            // so local coordinates would shift partition boundaries.
+            val along = if (edge == Edge.BOTTOM) event.rawX else event.rawY
+            val index = EdgeGeometry.partitionAt(group, alongPx = along, lengthPx = edgeLength)
+            val part = group.partitions[index]
+            Diag.i("Touch", "$edge DOWN along=${along.toInt()} index=$index " +
+                "enabled=${part.enabled} mode=${part.triggerMode} raw=${event.rawX.toInt()},${event.rawY.toInt()} " +
+                "flags=0x${event.flags.toString(16)}")
+            listener.debug(edge, event.rawX, event.rawY, "DOWN", "idx=$index ${part.primary.label}")
+            stream = Stream(event.getPointerId(0), event.downTime, part,
+                PartitionSession(edge, part, config, slop, holdMs),
+                TouchTrace(ScreenPoint(event.rawX, event.rawY), event.downTime, slop))
+            return true
+        }
+
+        val active = stream ?: return true
+        if (event.downTime != active.downTime) return true
+        val pointerChanged = event.actionMasked == MotionEvent.ACTION_POINTER_UP ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
+        if (event.actionMasked == MotionEvent.ACTION_CANCEL || !active.session.keepSinglePointer(
+                event.pointerCount, event.pointerCount == 1 && event.getPointerId(0) == active.pointer, pointerChanged,
+            )) {
+            cancel()
+            return true
+        }
+        if (event.actionMasked != MotionEvent.ACTION_MOVE && event.actionMasked != MotionEvent.ACTION_UP) return true
+
+        // Batch coordinates are local; translate them with the same raw/local offset as the current sample.
+        val offsetX = event.rawX - event.x
+        val offsetY = event.rawY - event.y
+        for (i in 0 until event.historySize) {
+            active.sample(ScreenPoint(event.getHistoricalX(i) + offsetX, event.getHistoricalY(i) + offsetY),
+                event.getHistoricalEventTime(i))
+        }
+        val point = ScreenPoint(event.rawX, event.rawY)
+        active.sample(point, event.eventTime)
+        val dx = point.x - active.trace.start.x
+        val dy = point.y - active.trace.start.y
+        if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+            val stretch = active.session.stretchAt(dx, dy)
+            listener.progress(edge, point.x, point.y, stretch, active.part)
+            listener.debug(edge, point.x, point.y, if (stretch > 0f) "DETECTED" else "MOVE",
+                "dx=${dx.toInt()} dy=${dy.toInt()}")
+        } else {
+            stream = null
+            when (val outcome = active.session.finish(dx, dy)) {
+                is PartitionSession.Outcome.Perform -> {
+                    Diag.i("Touch", "$edge UP action=${outcome.action.label} dx=${dx.toInt()} dy=${dy.toInt()}")
+                    listener.debug(edge, point.x, point.y, "ACTION", outcome.action.label)
+                    listener.release(this, outcome.action)
+                }
+                PartitionSession.Outcome.Replay -> {
+                    Diag.i("Touch", "$edge UP replay dx=${dx.toInt()} dy=${dy.toInt()}")
+                    listener.debug(edge, point.x, point.y, "REPLAY", "dx=${dx.toInt()}")
+                    listener.replay(this, source, active.trace.replay(event.eventTime))
+                }
+                PartitionSession.Outcome.Discard -> {
+                    Diag.w("Touch", "$edge UP discarded")
+                    listener.debug(edge, point.x, point.y, "DISCARD", "dx=${dx.toInt()}")
+                    listener.cancelled(this)
+                }
+            }
         }
         return true
     }
 
-    private fun handleDown(event: MotionEvent) {
-        if (triggerMode == TriggerMode.SWIPE) {
-            state = GestureState.AWAITING_DIRECTION
-        } else {
-            state = GestureState.TRACKING
-        }
-        touchState.apply {
-            downX = event.rawX
-            downY = event.rawY
-            prevX = event.rawX
-            prevY = event.rawY
-            downTime = System.currentTimeMillis()
-        }
+    fun cancel() {
+        val active = stream ?: return
+        stream = null
+        active.session.cancel()
+        Diag.i("Touch", "$edge session cancelled")
+        listener.debug(edge, 0f, 0f, "CANCEL", "")
+        listener.cancelled(this)
     }
 
-    private fun handleMove(event: MotionEvent) {
-        val dx = event.rawX - touchState.downX
-        val dy = event.rawY - touchState.downY
-
-        when (state) {
-            GestureState.AWAITING_DIRECTION -> {
-                if (dx * dx + dy * dy > scaledTouchSlop * scaledTouchSlop) {
-                    val isValidSwipe = when (edge) {
-                        Edge.BOTTOM -> dy < 0 && abs(dy) > abs(dx)  // upward
-                        Edge.LEFT -> dx > 0 && abs(dx) > abs(dy)    // rightward
-                        Edge.RIGHT -> dx < 0 && abs(dx) > abs(dy)   // leftward
-                    }
-                    state = if (isValidSwipe) GestureState.DETECTED else GestureState.REJECTED
-                }
-            }
-            GestureState.TRACKING -> {
-                if (dx * dx + dy * dy > scaledTouchSlop * scaledTouchSlop) {
-                    state = GestureState.DETECTED
-                }
-            }
-            GestureState.DETECTED -> {
-                // Gesture detected, continue tracking
-            }
-            else -> {}
-        }
-
-        touchState.prevX = event.rawX
-        touchState.prevY = event.rawY
-    }
-
-    private fun handleUp(event: MotionEvent) {
-        // In SWIPE mode: if we never detected an upward swipe, replay the tap
-        if (triggerMode == TriggerMode.SWIPE) {
-            if (state == GestureState.AWAITING_DIRECTION || state == GestureState.REJECTED) {
-                onReplayTap?.invoke(touchState.downX, touchState.downY)
-                reset()
-                return
-            }
-        }
-
-        val dx = event.rawX - touchState.downX
-        val dy = event.rawY - touchState.downY
-        val rawDisplacement = when (edge) {
-            Edge.LEFT -> dx.coerceAtLeast(0f)
-            Edge.RIGHT -> (-dx).coerceAtLeast(0f)
-            Edge.BOTTOM -> (-dy).coerceAtLeast(0f)
-        }
-        val dampedDisplacement = rawDisplacement / config.dampingFactor
-        val touchAlongEdge = touchCoord(event)
-        val section = resolveSection(touchAlongEdge)
-
-        if (state == GestureState.DETECTED) {
-            state = GestureState.EXECUTING
-            val result = resolveGestureResult(dampedDisplacement, section, dx, dy, touchAlongEdge)
-            onGestureResult(result)
-        }
-
-        reset()
-    }
-
-    private fun resolveGestureResult(
-        displacement: Float,
-        section: Int,
-        rawDx: Float,
-        rawDy: Float,
-        touchAlongEdgePx: Float,
-    ): GestureResult {
-        val minThreshold = config.minSwipeThresholdPx
-
-        return when {
-            displacement > minThreshold ->
-                GestureResult.EdgeSwipe(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-            displacement <= minThreshold && edge != Edge.BOTTOM -> {
-                when {
-                    rawDy < -config.minSwipeThresholdPx ->
-                        GestureResult.VerticalSwipe(edge, section, SwipeDirection.UP, touchAlongEdgePx = touchAlongEdgePx)
-                    rawDy > config.minSwipeThresholdPx ->
-                        GestureResult.VerticalSwipe(edge, section, SwipeDirection.DOWN, touchAlongEdgePx = touchAlongEdgePx)
-                    else -> GestureResult.Tap(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-                }
-            }
-            else -> GestureResult.Tap(edge, section, touchAlongEdgePx = touchAlongEdgePx)
-        }
-    }
-
-    private fun resolveSection(touchCoord: Float): Int {
-        val totalLength = config.sensorLength
-        if (totalLength <= 0 || config.sectionCount <= 0) return 0
-        val sectionWidth = totalLength / config.sectionCount
-        return (touchCoord / sectionWidth).toInt().coerceIn(0, config.sectionCount - 1)
-    }
-
-    private fun touchCoord(event: MotionEvent): Float = when (edge) {
-        Edge.LEFT, Edge.RIGHT -> event.rawY
-        Edge.BOTTOM -> event.rawX
-    }
-
-    private fun reset() {
-        state = GestureState.IDLE
-        touchState.reset()
-    }
-}
-
-enum class GestureState {
-    IDLE,
-    TRACKING,
-    DETECTED,
-    EXECUTING,
-    AWAITING_DIRECTION,
-    REJECTED,
 }

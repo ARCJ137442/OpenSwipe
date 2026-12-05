@@ -15,6 +15,14 @@ import com.openswipe.service.GestureAccessibilityService
  */
 object PermissionHelper {
 
+    private fun openSettings(context: Context, intent: Intent) {
+        try {
+            context.startActivity(intent)
+        } catch (_: RuntimeException) {
+            android.widget.Toast.makeText(context, "无法打开此设置入口", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
     /**
      * 检查无障碍服务是否已启用。
      * 通过 AccessibilityManager 查询已启用的服务列表，匹配自身包名和类名。
@@ -34,6 +42,23 @@ object PermissionHelper {
         }
     }
 
+    /** Other enabled accessibility services that may compete for the same screen edges. */
+    fun otherEnabledAccessibilityServices(context: Context): List<Pair<String, String>> {
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            ?: return emptyList()
+        val pm = context.packageManager
+        return am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .mapNotNull { info ->
+                val serviceInfo = info.resolveInfo?.serviceInfo ?: return@mapNotNull null
+                if (serviceInfo.packageName == context.packageName) return@mapNotNull null
+                val label = runCatching { serviceInfo.loadLabel(pm).toString() }
+                    .getOrDefault(serviceInfo.packageName)
+                serviceInfo.packageName to label
+            }
+            .distinctBy { it.first }
+            .sortedBy { it.second }
+    }
+
     /**
      * 跳转到系统无障碍设置页面。
      */
@@ -41,7 +66,7 @@ object PermissionHelper {
         val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        openSettings(context, intent)
     }
 
     /**
@@ -63,6 +88,6 @@ object PermissionHelper {
             data = Uri.parse("package:${context.packageName}")
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        context.startActivity(intent)
+        openSettings(context, intent)
     }
 }

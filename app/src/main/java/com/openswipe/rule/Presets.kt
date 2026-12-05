@@ -39,4 +39,10 @@ object Presets {
             GestureRule(id = "default_bottom", trigger = TriggerNode(Edge.BOTTOM, SectionRange.ALL, GestureType.SWIPE), action = ActionNode.Home),
         )
     )
+
+    val choices: Map<String, GestureRuleGraph> = linkedMapOf(
+        "iOS 风格" to IOS_STYLE,
+        "Android 经典" to ANDROID_CLASSIC,
+        "媒体控制" to MEDIA_CONTROL,
+    )
 }

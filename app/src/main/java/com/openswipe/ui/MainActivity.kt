@@ -1,185 +1,173 @@
 package com.openswipe.ui
 
 import android.os.Bundle
+import android.app.ActivityManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.navigation.NavHostController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
 import androidx.navigation.NavType
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
+import androidx.navigation.compose.*
 import androidx.navigation.navArgument
-import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.material.icons.filled.Edit
-import com.openswipe.ui.screen.HomeScreen
-import com.openswipe.ui.screen.PermissionGuideScreen
-import com.openswipe.ui.screen.RuleDetailScreen
-import com.openswipe.ui.screen.RuleListScreen
-import com.openswipe.ui.screen.SettingsScreen
+import com.openswipe.OpenSwipeApp
+import com.openswipe.diag.Diag
+import com.openswipe.util.PermissionHelper
+import com.openswipe.R
+import com.openswipe.overlay.Edge
+import com.openswipe.ui.screen.*
 import com.openswipe.ui.theme.OpenSwipeTheme
-import com.openswipe.ui.viewmodel.HomeViewModel
-import com.openswipe.ui.viewmodel.RuleConfigViewModel
+import com.openswipe.ui.util.edgeLabel
 
 class MainActivity : ComponentActivity() {
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val app = application as OpenSwipeApp
         setContent {
-            OpenSwipeTheme {
-                OpenSwipeApp()
+            val wallpaperSurfaces by app.wallpaperSurfaces.collectAsState()
+            val hideFromRecents by app.hideFromRecents.collectAsState()
+            LaunchedEffect(hideFromRecents) { applyRecentsExclusion(hideFromRecents) }
+            OpenSwipeTheme(wallpaperSurfaces = wallpaperSurfaces) {
+                // Do not restore a saved stack containing the retired Edges destination.
+                key("edge_map_navigation") { MainNavigation(app, wallpaperSurfaces) }
             }
         }
     }
+
+    override fun onResume() {
+        super.onResume()
+        val app = application as OpenSwipeApp
+        app.setUiForeground(this, true)
+        applyRecentsExclusion(app.hideFromRecents.value)
+        Diag.note("accessibility", PermissionHelper.isAccessibilityServiceEnabled(this).toString())
+    }
+
+    override fun onPause() {
+        (application as OpenSwipeApp).setUiForeground(this, false)
+        super.onPause()
+    }
+
+    /** Same mechanism as cn.skyrin.ntfh: AppTask.setExcludeFromRecents on our own task. */
+    private fun applyRecentsExclusion(exclude: Boolean) {
+        val manager = getSystemService(ActivityManager::class.java) ?: return
+        runCatching { manager.appTasks.firstOrNull()?.setExcludeFromRecents(exclude) }
+    }
 }
+
+private enum class Destination(val route: String, val label: String) {
+    MAP("home", "边缘"),
+    SETTINGS("settings", "设置");
+
+    @Composable
+    fun Icon() = when (this) {
+        MAP -> Icon(painterResource(R.drawable.ic_gesture_24), contentDescription = null)
+        SETTINGS -> Icon(Icons.Outlined.Settings, contentDescription = null)
+    }
+}
+
+private const val PERMISSIONS = "permissions"
+private const val EDIT_EDGE = "edge/{side}?partition={partition}"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun OpenSwipeApp() {
-    val navController = rememberNavController()
-    val currentBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = currentBackStackEntry?.destination?.route ?: "home"
-
-    Scaffold(
-        topBar = {
-            if (currentRoute != "rules" && !currentRoute.startsWith("rule_detail")) {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = when {
-                                currentRoute == "home" -> "OpenSwipe"
-                                currentRoute == "permissions" -> "权限设置"
-                                currentRoute == "settings" -> "设置"
-                                else -> "OpenSwipe"
-                            }
-                        )
-                    },
-                )
-            }
-        },
-        bottomBar = {
-            if (currentRoute in listOf("home", "rules", "settings")) {
-                OpenSwipeBottomBar(navController = navController, currentRoute = currentRoute)
-            }
-        },
-    ) { innerPadding ->
-        NavHost(
-            navController = navController,
-            startDestination = "home",
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-        ) {
-            composable("home") {
-                val homeViewModel: HomeViewModel = viewModel()
-                HomeScreen(
-                    viewModel = homeViewModel,
-                    onNavigateToPermissions = {
-                        navController.navigate("permissions")
-                    },
-                )
-            }
-            composable("permissions") {
-                PermissionGuideScreen(
-                    onAllGranted = {
-                        navController.popBackStack()
-                    },
-                )
-            }
-            composable("settings") {
-                val homeViewModel: HomeViewModel = viewModel()
-                SettingsScreen(
-                    viewModel = homeViewModel,
-                )
-            }
-            composable("rules") {
-                val ruleConfigViewModel: RuleConfigViewModel = viewModel()
-                RuleListScreen(
-                    viewModel = ruleConfigViewModel,
-                    onRuleClick = { ruleId ->
-                        navController.navigate("rule_detail/$ruleId")
-                    },
-                )
-            }
-            composable(
-                "rule_detail/{ruleId}",
-                arguments = listOf(navArgument("ruleId") { type = NavType.StringType }),
-            ) { backStackEntry ->
-                val ruleId = backStackEntry.arguments?.getString("ruleId") ?: return@composable
-                val ruleConfigViewModel: RuleConfigViewModel = viewModel()
-                RuleDetailScreen(
-                    ruleId = ruleId,
-                    viewModel = ruleConfigViewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                )
-            }
+private fun MainNavigation(app: OpenSwipeApp, wallpaperSurfaces: Boolean) {
+    val nav = rememberNavController()
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val entry by nav.currentBackStackEntryAsState()
+    val route = entry?.destination?.route ?: Destination.MAP.route
+    val selectedTab = Destination.entries.firstOrNull { it.route == route }
+    val edge = entry?.arguments?.getString("side")?.let(Edge::valueOf)
+    val title = when (route) {
+        Destination.MAP.route -> "OpenSwipe"
+        Destination.SETTINGS.route -> "设置"
+        PERMISSIONS -> "权限与后台运行"
+        EDIT_EDGE -> edge?.let { "${edgeLabel(it)}边缘" } ?: "边缘"
+        else -> "OpenSwipe"
+    }
+    val config by app.gestureConfigFlow.collectAsState()
+    val status = rememberServiceStatus()
+    val openPermissions: () -> Unit = { nav.navigate(PERMISSIONS) { launchSingleTop = true } }
+    fun switchTo(destination: Destination) {
+        if (selectedTab == destination) return
+        nav.navigate(destination.route) {
+            popUpTo(Destination.MAP.route) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
         }
     }
-}
 
-@Composable
-private fun OpenSwipeBottomBar(
-    navController: NavHostController,
-    currentRoute: String,
-) {
-    NavigationBar {
-        NavigationBarItem(
-            icon = { Icon(Icons.Filled.Home, contentDescription = "主页") },
-            label = { Text("主页") },
-            selected = currentRoute == "home",
-            onClick = {
-                if (currentRoute != "home") {
-                    navController.navigate("home") {
-                        popUpTo("home") { inclusive = true }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 720.dp
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (selectedTab == Destination.MAP) Icon(painterResource(R.drawable.ic_gesture_24), null,
+                                tint = MaterialTheme.colorScheme.primary)
+                            Text(title)
+                        }
+                    },
+                    navigationIcon = {
+                        if (selectedTab == null) IconButton(onClick = { backDispatcher?.onBackPressed() }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (selectedTab != null && !useRail) NavigationBar {
+                    Destination.entries.forEach { destination ->
+                        NavigationBarItem(
+                            selected = destination == selectedTab, onClick = { switchTo(destination) },
+                            icon = { destination.Icon() }, label = { Text(destination.label) },
+                        )
                     }
                 }
             },
-        )
-        NavigationBarItem(
-            icon = { Icon(Icons.Filled.Edit, contentDescription = "规则") },
-            label = { Text("规则") },
-            selected = currentRoute == "rules",
-            onClick = {
-                if (currentRoute != "rules") {
-                    navController.navigate("rules") {
-                        popUpTo("home") { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+        ) { padding ->
+            Row(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
+                if (selectedTab != null && useRail) NavigationRail(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                    Destination.entries.forEach { destination ->
+                        NavigationRailItem(
+                            selected = destination == selectedTab, onClick = { switchTo(destination) },
+                            icon = { destination.Icon() }, label = { Text(destination.label) },
+                        )
                     }
                 }
-            },
-        )
-        NavigationBarItem(
-            icon = { Icon(Icons.Filled.Settings, contentDescription = "设置") },
-            label = { Text("设置") },
-            selected = currentRoute == "settings",
-            onClick = {
-                if (currentRoute != "settings") {
-                    navController.navigate("settings") {
-                        popUpTo("home") { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
+                if (!config.ready) {
+                    Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator()
+                            Text("正在读取设置")
+                        }
+                    }
+                } else NavHost(nav, startDestination = Destination.MAP.route, modifier = Modifier.weight(1f)) {
+                    composable(Destination.MAP.route) {
+                        HomeScreen(app, config, status, openPermissions) { target, index ->
+                            nav.navigate("edge/${target.name}?partition=$index") { launchSingleTop = true }
+                        }
+                    }
+                    composable(Destination.SETTINGS.route) { SettingsScreen(app, config, wallpaperSurfaces, openPermissions) }
+                    composable(PERMISSIONS) { PermissionGuideScreen(status, config, onBack = { nav.popBackStack() }) }
+                    composable(EDIT_EDGE, arguments = listOf(navArgument("partition") { type = NavType.IntType; defaultValue = 0 })) { back ->
+                        val selectedEdge = Edge.valueOf(requireNotNull(back.arguments?.getString("side")))
+                        val index = back.arguments?.getInt("partition") ?: 0
+                        EdgeSettingsScreen(app, config, config.edges.getValue(selectedEdge), initialIndex = index,
+                            onDone = { nav.popBackStack() })
                     }
                 }
-            },
-        )
+            }
+        }
     }
 }

@@ -1,190 +1,37 @@
 package com.openswipe.ui.screen
 
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.outlined.Warning
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.openswipe.ui.theme.StatusConnected
-import com.openswipe.ui.theme.StatusDisconnected
+import com.openswipe.gesture.GestureConfig
+import com.openswipe.ui.component.Form
+import com.openswipe.ui.component.SectionTitle
 import com.openswipe.util.PermissionHelper
 
 @Composable
-fun PermissionGuideScreen(
-    onAllGranted: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
+internal fun PermissionGuideScreen(status: ServiceStatus, config: GestureConfig, onBack: () -> Unit) {
     val context = LocalContext.current
-
-    var isAccessibilityEnabled by remember {
-        mutableStateOf(PermissionHelper.isAccessibilityServiceEnabled(context))
-    }
-    var isBatteryOptimized by remember {
-        mutableStateOf(PermissionHelper.isBatteryOptimizationIgnored(context))
-    }
-
-    // 从系统设置返回时刷新权限状态
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        isAccessibilityEnabled = PermissionHelper.isAccessibilityServiceEnabled(context)
-        isBatteryOptimized = PermissionHelper.isBatteryOptimizationIgnored(context)
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            text = "权限设置",
-            style = MaterialTheme.typography.headlineMedium,
-        )
-        Text(
-            text = "OpenSwipe 需要以下权限才能正常工作",
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // 步骤 1：无障碍服务（必需）
-        PermissionCard(
-            step = 1,
-            title = "无障碍服务",
-            description = "用于检测触摸手势和执行导航操作。\n请在设置中找到 OpenSwipe 并启用。",
-            isGranted = isAccessibilityEnabled,
-            required = true,
-            onRequest = { PermissionHelper.openAccessibilitySettings(context) },
-        )
-
-        // 步骤 2：电池优化白名单（推荐）
-        PermissionCard(
-            step = 2,
-            title = "忽略电池优化",
-            description = "防止系统在后台杀死手势服务，保持手势持续可用。",
-            isGranted = isBatteryOptimized,
-            required = false,
-            onRequest = { PermissionHelper.requestIgnoreBatteryOptimization(context) },
-        )
-
-        Spacer(modifier = Modifier.weight(1f))
-
-        Button(
-            onClick = onAllGranted,
-            enabled = isAccessibilityEnabled,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = if (isAccessibilityEnabled) "开始使用" else "请先启用无障碍服务",
-            )
-        }
-    }
-}
-
-@Composable
-private fun PermissionCard(
-    step: Int,
-    title: String,
-    description: String,
-    isGranted: Boolean,
-    required: Boolean,
-    onRequest: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isGranted) {
-                StatusConnected.copy(alpha = 0.08f)
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = if (isGranted) Icons.Filled.Check else Icons.Outlined.Warning,
-                    contentDescription = null,
-                    tint = if (isGranted) StatusConnected else StatusDisconnected,
-                    modifier = Modifier.size(24.dp),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "步骤 $step: $title",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                        if (required) {
-                            Text(
-                                text = "必需",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = StatusDisconnected,
-                            )
-                        }
-                    }
-                }
-            }
-
-            Text(
-                text = description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-
-            if (!isGranted) {
-                if (required) {
-                    Button(
-                        onClick = onRequest,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("前往设置")
-                    }
-                } else {
-                    OutlinedButton(
-                        onClick = onRequest,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("前往设置")
-                    }
-                }
-            }
-        }
+    var batteryExempt by remember { mutableStateOf(PermissionHelper.isBatteryOptimizationIgnored(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { batteryExempt = PermissionHelper.isBatteryOptimizationIgnored(context) }
+    Form {
+        SectionTitle("无障碍授权", "系统授权后才可以在应用之外识别与回放边缘触摸，并执行已绑定动作。你可以随时在系统设置撤销；应用内容不联网、不上传。")
+        Text(if (status.authorized) "已授权" else "未授权 · 系统手势不可用")
+        if (!status.authorized) Button(onClick = { PermissionHelper.openAccessibilitySettings(context) }) { Text("打开无障碍设置") }
+        else TextButton(onClick = { PermissionHelper.openAccessibilitySettings(context) }) { Text("打开无障碍设置") }
+        HorizontalDivider()
+        SectionTitle("服务连接", "授权和连接不是同一件事。已授权但未连接时可到无障碍设置查看服务状态。未连接也可以编辑分区和试滑。")
+        Text(if (status.connected) "已连接" else "未连接")
+        Text(when {
+            config.configReadError -> "配置读取失败"
+            !config.serviceEnabled -> "手势已暂停"
+            else -> "已设置为启用"
+        }, style = MaterialTheme.typography.bodyMedium)
+        HorizontalDivider()
+        SectionTitle("电池优化", "忽略电池优化可降低后台被回收的概率，但不保证恢复。系统重连不会打开设置界面；强行停止与普通后台回收不同。")
+        Text(if (batteryExempt) "已忽略电池优化" else "使用系统默认策略 · 可选")
+        if (!batteryExempt) TextButton(onClick = { PermissionHelper.requestIgnoreBatteryOptimization(context) }) { Text("请求忽略电池优化") }
+        TextButton(onClick = onBack) { Text("返回配置") }
     }
 }

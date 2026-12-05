@@ -18,7 +18,7 @@ data class SectionRange(
         require(start < end) { "start must < end" }
     }
 
-    fun contains(position: Float) = position in start..end
+    fun contains(position: Float) = position >= start && (position < end || (end >= 1f && position == 1f))
 
     fun overlapsWith(other: SectionRange): Boolean {
         return start < other.end && other.start < end

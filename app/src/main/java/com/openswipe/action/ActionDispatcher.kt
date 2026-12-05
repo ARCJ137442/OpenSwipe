@@ -1,15 +1,36 @@
 package com.openswipe.action
 
-import android.content.ComponentName
+import android.content.ActivityNotFoundException
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.pm.PackageManager
+import android.provider.Settings
+import android.speech.RecognizerIntent
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
 import android.view.KeyEvent
 import android.view.ViewConfiguration
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.openswipe.ui.MainActivity
+import com.openswipe.R
+import com.openswipe.diag.Diag
 import com.openswipe.model.ActionNode
+import com.openswipe.model.ActionDefaults
+import com.openswipe.model.NotificationImportance
+import com.openswipe.model.normalized
+import com.openswipe.model.validationError
 import com.openswipe.service.GestureAccessibilityService
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URI
 
 interface ActionDispatcher {
     @Deprecated("Use dispatch(ActionNode) instead", replaceWith = ReplaceWith("dispatch(actionNode)"))
@@ -55,7 +76,17 @@ class ActionDispatcherImpl(
             ActionResult.Success
         }
         is ActionNode.ToggleFlashlight -> ActionResult.Failed("Not implemented yet")
-        is ActionNode.LaunchApp -> launchApp(action.packageName, "${action.packageName}.MainActivity")
+        is ActionNode.Setting -> start { Intent(Settings.ACTION_SETTINGS) }
+        is ActionNode.DateTimeSettings -> start { Intent(Settings.ACTION_DATE_SETTINGS) }
+        is ActionNode.PowerSummary -> start { Intent("android.intent.action.POWER_USAGE_SUMMARY") }
+        is ActionNode.Browser -> start {
+            Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_BROWSER)
+        }
+        is ActionNode.Dialer -> start { Intent(Intent.ACTION_DIAL) }
+        is ActionNode.VoiceCommand -> voiceCommand()
+        is ActionNode.LaunchApp -> launchApp(action.packageName)
+        is ActionNode.HttpAction -> http(action)
+        is ActionNode.Notify -> notify(action)
     }
 
     @Deprecated("Use dispatch(ActionNode) instead")
@@ -95,7 +126,7 @@ class ActionDispatcherImpl(
             ActionResult.Success
         }
 
-        is ActionType.LaunchApp -> launchApp(action.packageName, action.activityName)
+        is ActionType.LaunchApp -> launchApp(action.packageName)
 
         is ActionType.ToggleFlashlight -> ActionResult.Failed("Not implemented yet")
         is ActionType.SwitchInputMethod -> ActionResult.Failed("Not implemented yet")
@@ -125,15 +156,120 @@ class ActionDispatcherImpl(
         }
     }
 
-    private fun launchApp(pkg: String, activity: String): ActionResult = try {
-        service.startActivity(Intent(Intent.ACTION_MAIN).apply {
-            addCategory(Intent.CATEGORY_LAUNCHER)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            component = ComponentName(pkg, activity)
-        })
-        ActionResult.Success
-    } catch (e: Exception) {
-        ActionResult.Failed(e.message ?: "Launch failed")
+    private fun launchApp(pkg: String): ActionResult = start {
+        service.packageManager.getLaunchIntentForPackage(pkg)
+    }
+
+    private fun voiceCommand(): ActionResult {
+        for (action in listOf(Intent.ACTION_ASSIST, RecognizerIntent.ACTION_WEB_SEARCH, Settings.ACTION_VOICE_INPUT_SETTINGS)) {
+            val result = start { Intent(action) }
+            if (result == ActionResult.Success) return result
+        }
+        return ActionResult.Failed("没有可用的语音指令或语音输入设置")
+    }
+
+    private suspend fun http(action: ActionNode.HttpAction): ActionResult {
+        action.validationError()?.let { return ActionResult.Failed(it) }
+        val normalized = action.normalized()
+        val uri = URI(normalized.url)
+        return withContext(Dispatchers.IO) {
+            val connection = try {
+                (uri.toURL().openConnection() as HttpURLConnection).apply { useCaches = false }
+            } catch (error: Exception) {
+                Diag.w("Action", "HTTP URL could not be opened: ${error.javaClass.simpleName}")
+                return@withContext ActionResult.Failed("URL 无法打开")
+            }
+            try {
+                connection.requestMethod = normalized.method.name
+                connection.connectTimeout = normalized.timeoutMs
+                connection.readTimeout = normalized.timeoutMs
+                connection.instanceFollowRedirects = normalized.followRedirects
+                normalized.headers.forEach { connection.setRequestProperty(it.name, it.value) }
+                if (normalized.method.supportsBody && normalized.body.isNotEmpty()) {
+                    connection.doOutput = true
+                    if (connection.getRequestProperty("Content-Type") == null) {
+                        connection.setRequestProperty("Content-Type", "text/plain; charset=utf-8")
+                    }
+                    connection.outputStream.use { it.write(normalized.body.toByteArray(Charsets.UTF_8)) }
+                }
+                val code = connection.responseCode
+                // Drain a bounded amount so the socket can be reused; response content is never stored or logged.
+                runCatching {
+                    (if (code >= 400) connection.errorStream else connection.inputStream)?.use { input ->
+                        val buffer = ByteArray(ActionDefaults.HTTP_RESPONSE_DRAIN_BYTES)
+                        var total = 0
+                        while (total < buffer.size) {
+                            val read = input.read(buffer, total, buffer.size - total)
+                            if (read <= 0) break
+                            total += read
+                        }
+                    }
+                }
+                Diag.i("Action", "HTTP ${normalized.method.name} ${uri.host ?: "?"} -> $code")
+                if (code in 200..399) ActionResult.Success else ActionResult.Failed("HTTP $code")
+            } catch (error: IOException) {
+                Diag.w("Action", "HTTP ${normalized.method.name} ${uri.host ?: "?"} failed: ${error.javaClass.simpleName}")
+                ActionResult.Failed("网络错误：${error.javaClass.simpleName}")
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    private fun notify(action: ActionNode.Notify): ActionResult {
+        action.validationError()?.let { return ActionResult.Failed(it) }
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(service, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return ActionResult.Failed("通知权限未开启")
+        }
+        val normalized = action.normalized()
+        val manager = service.getSystemService(NotificationManager::class.java)
+        val channelId = ActionDefaults.NOTIFY_CHANNEL_PREFIX + normalized.importance.name.lowercase()
+        if (Build.VERSION.SDK_INT >= 26) {
+            val channel = NotificationChannel(channelId, "OpenSwipe 自定义动作", importance(normalized.importance)).apply {
+                description = "由手势触发的用户自定义通知"
+            }
+            manager.createNotificationChannel(channel)
+        }
+        val open = PendingIntent.getActivity(
+            service,
+            ActionDefaults.NOTIFY_REQUEST_CODE,
+            Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(service, channelId)
+            .setSmallIcon(R.drawable.ic_gesture_24)
+            .setContentTitle(normalized.title)
+            .setContentText(normalized.text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(normalized.text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setSilent(normalized.silent)
+            .build()
+        manager.notify(("${normalized.title}\n${normalized.text}").hashCode(), notification)
+        Diag.i("Action", "notification posted (${normalized.importance.name}, silent=${normalized.silent})")
+        return ActionResult.Success
+    }
+
+    private fun importance(value: NotificationImportance): Int = when (value) {
+        NotificationImportance.LOW -> NotificationManager.IMPORTANCE_LOW
+        NotificationImportance.DEFAULT -> NotificationManager.IMPORTANCE_DEFAULT
+        NotificationImportance.HIGH -> NotificationManager.IMPORTANCE_HIGH
+    }
+
+    private inline fun start(intent: () -> Intent?): ActionResult {
+        return try {
+            val target = intent() ?: return ActionResult.Failed("找不到应用启动入口")
+            service.startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            ActionResult.Success
+        } catch (e: ActivityNotFoundException) {
+            ActionResult.Failed(e.message ?: "找不到可用应用")
+        } catch (e: SecurityException) {
+            ActionResult.Failed(e.message ?: "系统限制了此动作")
+        } catch (e: RuntimeException) {
+            ActionResult.Failed(e.message ?: "启动失败")
+        }
     }
 
     companion object {
