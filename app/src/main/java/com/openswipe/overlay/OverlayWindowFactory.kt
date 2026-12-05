@@ -39,10 +39,10 @@ object OverlayWindowFactory {
             }
             x = band.x
             y = band.y
-            // Do NOT call setFitInsetsTypes(0). The 1.1.0 build (flags=808) and
-            // edge-gesture implementation both keep default system-bar insets: the strip sits
-            // inside the usable area. Zero insets moved it into the system gesture
-            // area, where the OS consumes the touch before the overlay sees it.
+            // Do NOT call setFitInsetsTypes(0). The 1.1.0 build (flags=808) keeps
+            // default system-bar insets: the strip sits inside the usable area.
+            // Zero insets moved it into the system gesture area, where the OS
+            // consumes the touch before the overlay sees it.
         }
         val view = EdgeSensorView(context, edge).apply {
             onEdgeTouchListener = onTouchListener

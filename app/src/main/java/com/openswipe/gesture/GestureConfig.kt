@@ -9,8 +9,8 @@ data class GestureConfig(
     val serviceEnabled: Boolean = true,
     val edges: Map<Edge, EdgeConfig> = EdgeConfig.defaults(),
     val configReadError: Boolean = false,
-    // edge-gesture implementation 2.1/3.2 static analysisd: 10dp strip + user offset. Thin rims stay
-    // below the IME key area instead of covering the space bar.
+    // Ten-dp strips at rest keep thin rims below the IME key area instead of
+    // covering the space bar.
     val edgeTriggerWidthDp: Float = com.openswipe.model.GestureDefaults.TRIGGER_WIDTH_DP,
     val bottomTriggerHeightDp: Float = com.openswipe.model.GestureDefaults.TRIGGER_HEIGHT_DP,
     val dampingFactor: Float = com.openswipe.model.GestureDefaults.DAMPING,

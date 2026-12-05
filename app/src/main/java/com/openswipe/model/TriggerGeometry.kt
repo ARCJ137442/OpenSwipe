@@ -1,8 +1,8 @@
 package com.openswipe.model
 
 /**
- * Trigger-band defaults. edge-gesture implementation 2.1/3.2 static analysisd: a 10dp touchable
- * strip at rest. The old OpenSwipe defaults (20dp sides, 40dp bottom) reached
+ * Trigger-band defaults. A 10dp touchable strip at rest keeps thin rims below
+ * the IME key row. The old OpenSwipe defaults (20dp sides, 40dp bottom) reached
  * into the IME key row; migrate untouched defaults to the thin band once.
  */
 internal object TriggerGeometry {

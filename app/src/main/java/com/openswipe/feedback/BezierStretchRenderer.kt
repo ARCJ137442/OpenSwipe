@@ -7,11 +7,11 @@ import android.graphics.Path
 import com.openswipe.overlay.Edge
 
 /**
- * 基于 reference implementation 的贝塞尔曲线拉伸效果渲染器。
+ * 边缘跟手拉伸效果渲染器。
  *
  * 使用 Android Canvas（非 Compose Canvas），用于 WindowManager overlay 中的 FeedbackView。
  *
- * 核心公式来自 reference implementation：两个控制点重合（P1==P2），形成对称鼓包。
+ * 核心公式：两个控制点重合（P1==P2），形成对称鼓包。
  *   moveTo(0, touchY - halfSpan)
  *   cubicTo(stretch, touchY, stretch, touchY, 0, touchY + halfSpan)
  */
@@ -37,7 +37,7 @@ class BezierStretchRenderer(private val density: Float) {
     private val curvePath = Path()
     private val arrowPath = Path()
 
-    /** 贝塞尔曲线高度半径（reference implementation 固定值） */
+    /** 贝塞尔曲线高度半径默认值 */
     var halfSpan: Float = 60f * density
 
     /** 曲线填充颜色 */
@@ -129,7 +129,7 @@ class BezierStretchRenderer(private val density: Float) {
         alpha: Float,
     ) {
         val arrowSize = minOf(9f * density, stretch * 0.65f)
-        // 箭头位置：stretch / 6（reference implementation 的图标位置公式）
+        // 箭头位置：stretch / 3，与曲线拉伸同步
         val arrowPos = stretch / 3f
 
         val cx: Float
