@@ -6,7 +6,7 @@
 
 [English](README-en.md) | **中文**
 
-[文档](docs/README.md) · [路线图](docs/ROADMAP.md) · [架构](docs/ARCHITECTURE.md) · [已知限制](KNOWN-LIMITATIONS.md)
+[文档](docs/README.md) · [路线图](docs/ROADMAP.md) · [架构](docs/ARCHITECTURE.md) · [已知限制](KNOWN-LIMITATIONS.md) · [AI 使用披露](docs/AI-USAGE.md)
 
 ---
 
@@ -38,6 +38,10 @@
 - ❌ **零追踪** — 没有 Firebase Analytics、Crashlytics
 - ⚠️ **默认不联网** — 只有你配置并触发的 HTTP 动作会向指定 URL 发送请求；无后台轮询、无分析
 - ✅ **完全开源** — 每一行代码都可审计
+
+### 🤖 AI 使用披露
+
+本项目使用 AI 辅助开发。模型、角色与时间范围见 [docs/AI-USAGE.md](docs/AI-USAGE.md)；最终设计决策、验收与发布由维护者负责。
 
 ### 📱 安装
 

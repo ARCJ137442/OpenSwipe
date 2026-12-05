@@ -6,7 +6,7 @@ No ads · No tracking · Fully open-source · Free forever
 
 **English** | [中文](README.md)
 
-[Docs](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Known limitations](KNOWN-LIMITATIONS.md)
+[Docs](docs/README.md) · [Roadmap](docs/ROADMAP.md) · [Architecture](docs/ARCHITECTURE.md) · [Known limitations](KNOWN-LIMITATIONS.md) · [AI usage disclosure](docs/AI-USAGE.md)
 
 ---
 
@@ -38,6 +38,10 @@ The defaults are **20dp** on the left/right and **10dp** at the bottom, with eac
 - ❌ **Zero tracking** — No Firebase Analytics or Crashlytics
 - ⚠️ **No network by default** — Only HTTP actions you configure and trigger contact the URL you chose; no background polling, no analytics
 - ✅ **Fully open-source** — Every line of code is auditable
+
+### 🤖 AI Usage Disclosure
+
+AI assisted this project. Model names, roles, and time ranges are listed in [docs/AI-USAGE.md](docs/AI-USAGE.md); final design decisions, acceptance, and releases remain the maintainer's responsibility.
 
 ### Installation
 

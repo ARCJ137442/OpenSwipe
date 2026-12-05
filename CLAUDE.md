@@ -34,6 +34,7 @@
 4. **配置**：读取失败安全失败、使用默认值但不覆盖原数据；v3 是当前格式，1.4.0 才升 v4；迁移必须保持旧 SWIPE/TOUCH 的精确边界。
 5. **权限**：不新增权限，除非有单独产品决定和文档。
 6. **能力上限**：新增功能不要引入固定枚举上限；默认值服务日常，高级数量用「自定义」渐进披露；客观限制必须写明依据。
+7. **AI 使用披露**：发布/里程碑前更新 [docs/AI-USAGE.md](docs/AI-USAGE.md)；模型、角色或时间范围变化时同步；不确定的版本标注不确定性，不根据提交者/工具推断模型；发布说明链接该文件。
 
 ## 设计默认值
 
@@ -55,4 +56,5 @@
 - [docs/ROADMAP.md](docs/ROADMAP.md)：唯一需求/状态清单
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)：当前实现与不变量
 - [docs/plan/GESTURE-TRIGGER-MODEL.md](docs/plan/GESTURE-TRIGGER-MODEL.md)：1.4.0 设计契约
+- [docs/AI-USAGE.md](docs/AI-USAGE.md)：AI 参与模型、角色与披露规范
 - [docs/archive/README.md](docs/archive/README.md)：历史文档，只用于追溯

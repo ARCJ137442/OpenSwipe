@@ -46,6 +46,13 @@ build: bump version to 1.3.0 (5)
 - “Primary/secondary” is a legacy name for two default distance slices. New behavior is modeled as **distance slice → action bundle**, not as a fixed pair of action fields.
 - Do not add a preference option that bypasses authorization, data integrity, or platform capability.
 
+## AI usage disclosure
+
+- The canonical record is [docs/AI-USAGE.md](docs/AI-USAGE.md). Update it for every release or milestone when the model, role, or time range changes.
+- Record the period, role, and model as reported by the maintainer. If the exact version is uncertain, say so and keep the stated default; do not infer a model from commits, authors, or tooling.
+- Keep roles separate (main development, architecture/performance review, functional debug, UI design). Do not collapse multiple models into one author.
+- Link the disclosure from release notes. Disclosure does not change the MIT license or human responsibility for decisions and acceptance.
+
 ## Branches and delivery
 
 - Development lands on a work branch/`dev`; `main` receives only verified, mature releases.
