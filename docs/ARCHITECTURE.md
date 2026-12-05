@@ -24,7 +24,7 @@ AccessibilityService
 
 - 唯一持久化入口：DataStore `settings`；边缘配置以 JSON 字符串保存。
 - 当前配置格式：**v3**；`EdgeConfigJson` 可读 v2/v3。读取失败进入 `configReadError`，使用默认值但**不覆盖**原数据。
-- `OpenSwipeApp.gestureConfigFlow` 把偏好快照映射为 `GestureConfig`；`GestureEngine` 只在捕获几何变化时重建传感器。
+- `OpenSwipeApp.gestureConfigFlow` 把偏好快照映射为 `GestureConfig`；配置变化会先取消在途会话，再按当前边配置重算传感窗。**当前实现的 `Sensor` 身份仍包含整份 `EdgeConfig`，所以动作/颜色变化也可能触发窗口重建**；1.4.0 R6 计划把窗口身份收窄到捕获几何。
 - 旧 `rule/` 规则图仅保留迁移/兼容，不再是新 UI 的写入源。
 - 配置中的默认值集中在 `GestureDefaults` / `TriggerGeometry`；用户可恢复默认，但安全边界（HTTP 协议/超时/体积、TLS 校验）不开放绕过。
 
