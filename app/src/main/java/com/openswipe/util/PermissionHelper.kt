@@ -42,6 +42,23 @@ object PermissionHelper {
         }
     }
 
+    /** Other enabled accessibility services that may compete for the same screen edges. */
+    fun otherEnabledAccessibilityServices(context: Context): List<Pair<String, String>> {
+        val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as? AccessibilityManager
+            ?: return emptyList()
+        val pm = context.packageManager
+        return am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            .mapNotNull { info ->
+                val serviceInfo = info.resolveInfo?.serviceInfo ?: return@mapNotNull null
+                if (serviceInfo.packageName == context.packageName) return@mapNotNull null
+                val label = runCatching { serviceInfo.loadLabel(pm).toString() }
+                    .getOrDefault(serviceInfo.packageName)
+                serviceInfo.packageName to label
+            }
+            .distinctBy { it.first }
+            .sortedBy { it.second }
+    }
+
     /**
      * 跳转到系统无障碍设置页面。
      */

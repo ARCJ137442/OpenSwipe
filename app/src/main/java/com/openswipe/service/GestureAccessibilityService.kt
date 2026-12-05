@@ -2,24 +2,29 @@ package com.openswipe.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.os.Build
-import android.view.accessibility.AccessibilityWindowInfo
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
 import androidx.core.content.ContextCompat
 import com.openswipe.OpenSwipeApp
-import com.openswipe.action.ActionDispatcher
 import com.openswipe.action.ActionDispatcherImpl
+import com.openswipe.diag.Diag
 import com.openswipe.gesture.GestureEngine
+import com.openswipe.util.PermissionHelper
 import com.openswipe.overlay.OverlayManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,27 +41,30 @@ class GestureAccessibilityService : AccessibilityService() {
     }
 
     private lateinit var windowManager: WindowManager
-    private lateinit var overlayManager: OverlayManager
-    private lateinit var gestureEngine: GestureEngine
-    private lateinit var actionDispatcher: ActionDispatcher
+    private var gestureEngine: GestureEngine? = null
     private val foreground = ForegroundWindow()
     private val keepAlive = KeepAliveConnection()
 
-    // Phase 1 保活增强: 1x1px 透明 overlay 窗口，提高进程优先级
-    // 参考 reference implementation A11yService.useAliveOverlayView() 策略
+    // 1x1px transparent overlay raises the process priority while the service is connected.
     private var keepAliveView: View? = null
     private var screenReceiverRegistered = false
     private val screenOffReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF && ::gestureEngine.isInitialized) {
-                gestureEngine.cancelActiveSession()
-            }
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) gestureEngine?.cancelActiveSession()
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        if (::gestureEngine.isInitialized) cleanup()
+        Diag.i("Service", "onServiceConnected")
+        runCatching { connectService() }.onFailure { error ->
+            Diag.e("Service", "initialization failed; gesture capture is off", error)
+            Diag.note("service", "INIT_FAILED: ${error.javaClass.simpleName}: ${error.message}")
+        }
+    }
+
+    private fun connectService() {
+        if (gestureEngine != null) cleanup()
         instance = this
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
 
@@ -68,14 +76,16 @@ class GestureAccessibilityService : AccessibilityService() {
         }
 
         val app = application as OpenSwipeApp
-
-        val configFlow = app.gestureConfigFlow
-        overlayManager = OverlayManager(this, windowManager)
-        actionDispatcher = ActionDispatcherImpl(this)
-        gestureEngine = GestureEngine(configFlow, actionDispatcher, overlayManager)
-
-        gestureEngine.start()
+        val overlays = OverlayManager(this, windowManager)
+        // Reconnect restores the saved gesture config without creating an Activity/task.
+        val engine = GestureEngine(app.gestureConfigFlow, app.uiForeground, ActionDispatcherImpl(this), overlays, this)
+        gestureEngine = engine
+        engine.start()
         _serviceState.value = ServiceState.CONNECTED
+        Diag.note("service", "CONNECTED")
+        val others = PermissionHelper.otherEnabledAccessibilityServices(this)
+        Diag.note("otherAccessibility", if (others.isEmpty()) "none" else others.joinToString { it.second })
+        if (others.isNotEmpty()) Diag.w("Service", "other enabled accessibility services: ${others.joinToString { it.second }}")
 
         if (!screenReceiverRegistered) {
             ContextCompat.registerReceiver(
@@ -87,16 +97,10 @@ class GestureAccessibilityService : AccessibilityService() {
             screenReceiverRegistered = true
         }
 
-        // 启动前台保活服务 — 关键：防止进程被杀后不恢复
         keepAlive.connect(this)
 
-        // Phase 1 保活增强: 添加 1x1px 透明 overlay 窗口
-        // 持有 TYPE_ACCESSIBILITY_OVERLAY 窗口使系统对进程有更高保护优先级
-        // Issue #5: 保活策略持续改进中
         try {
-            keepAliveView = View(this).apply {
-                setBackgroundColor(Color.TRANSPARENT)
-            }
+            keepAliveView = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
             val keepAliveParams = WindowManager.LayoutParams(
                 1, 1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -106,45 +110,52 @@ class GestureAccessibilityService : AccessibilityService() {
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.START or Gravity.TOP
-                x = 0; y = 0
+                x = 0
+                y = 0
             }
             windowManager.addView(keepAliveView, keepAliveParams)
-        } catch (_: Exception) { /* overlay 添加失败不影响核心功能 */ }
+        } catch (error: RuntimeException) {
+            Diag.e("Service", "keep-alive window failed", error)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-        if (!::gestureEngine.isInitialized) return
+        val engine = gestureEngine ?: return
         if (event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED) {
-            // Ignore the non-interactive feedback surface. Changes to the active
-            // application window cancel even between two windows of one package.
             if (Build.VERSION.SDK_INT < 28 || (event.windowChanges and AccessibilityEvent.WINDOWS_CHANGE_ACTIVE) != 0) {
                 val active = windows.firstOrNull { it.isActive && it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY }
-                if (active != null) foreground.observeActiveId(active.id, gestureEngine::onForegroundAppChanged)
+                if (active != null) {
+                    val changed = foreground.observeActiveId(active.id) { engine.onForegroundAppChanged() }
+                    if (changed) Diag.i("Window", "active id=${active.id} type=${active.type}")
+                }
             }
         } else if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString()
             val windowId = event.windowId
-            foreground.observe(pkg, windowId, gestureEngine::onForegroundAppChanged)
+            val changed = foreground.observe(pkg, windowId) { engine.onForegroundAppChanged() }
+            if (changed) Diag.i("Window", "state pkg=$pkg id=$windowId")
         }
     }
 
     override fun onInterrupt() {
-        // 手势类服务不提供持续反馈；中断时清理在途会话。
-        if (::gestureEngine.isInitialized) gestureEngine.cancelActiveSession()
+        Diag.w("Service", "onInterrupt")
+        gestureEngine?.cancelActiveSession()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (::gestureEngine.isInitialized) gestureEngine.onConfigurationChanged()
+        gestureEngine?.onConfigurationChanged()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        Diag.i("Service", "onUnbind")
         cleanup()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
+        Diag.i("Service", "onDestroy")
         cleanup()
         super.onDestroy()
     }
@@ -158,25 +169,65 @@ class GestureAccessibilityService : AccessibilityService() {
             }
             screenReceiverRegistered = false
         }
-        if (::gestureEngine.isInitialized) gestureEngine.stop()
-        if (::overlayManager.isInitialized) overlayManager.removeAll()
+        val engine = gestureEngine
+        gestureEngine = null
+        engine?.stop()
 
-        // 移除 1x1 保活 overlay 窗口
         keepAliveView?.let { view ->
             try {
                 if (view.windowToken != null) windowManager.removeView(view)
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+            }
             keepAliveView = null
         }
 
         instance = null
         _serviceState.value = ServiceState.DISCONNECTED
-        // 注意: 不主动停止 KeepAliveService，让系统自动重启 AccessibilityService
-        // 时能重新走 onServiceConnected 流程 (Phase 1 改进 3)
+        Diag.note("service", "DISCONNECTED")
+        // Do not stop KeepAliveService: the system restarts the accessibility service
+        // through onServiceConnected, which restores the saved configuration.
     }
 
     fun doPerformGlobalAction(actionId: Int): Boolean {
         return performGlobalAction(actionId)
+    }
+
+    /**
+     * Deterministic check of the edge pipeline. The injected swipe carries
+     * FLAG_IS_ACCESSIBILITY_EVENT (0x800), exactly the event that the removed
+     * guard used to drop. It will execute the left partition's action.
+     */
+    fun runSelfTest(): Boolean {
+        val wm = getSystemService(WINDOW_SERVICE) as WindowManager
+        val bounds = if (Build.VERSION.SDK_INT >= 30) {
+            wm.currentWindowMetrics.bounds
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(metrics)
+            android.graphics.Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+        }
+        if (bounds.width() <= 0 || bounds.height() <= 0) return false
+        val y = bounds.centerY().toFloat()
+        val path = Path().apply {
+            moveTo(bounds.left + 1f, y)
+            lineTo(bounds.left + bounds.width() * 0.3f, y)
+        }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0L, 300L))
+            .build()
+        val accepted = dispatchGesture(gesture, null, null)
+        Diag.i("SelfTest", "inject left-edge swipe accepted=$accepted")
+        return accepted
+    }
+
+    /** Delay gives the user time to leave the app; sensors are off while it is foreground. */
+    fun scheduleSelfTest(delayMs: Long) {
+        Diag.i("SelfTest", "scheduled in ${delayMs}ms; sensors stay active in-app")
+        Handler(Looper.getMainLooper()).postDelayed({
+            gestureEngine?.forceResetReplay()
+            runSelfTest()
+        }, delayMs)
     }
 
     enum class ServiceState { DISCONNECTED, CONNECTED }

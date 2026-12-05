@@ -52,11 +52,7 @@ class FeedbackView(context: Context) : View(context) {
         }
 
     private val arrowAlpha: Float
-        get() = if (peakThreshold > 0f) {
-            (stretchDistance / peakThreshold).coerceIn(0f, 1f) * animationAlpha
-        } else {
-            0f
-        }
+        get() = BezierStretchRenderer.arrowOpacity(stretchDistance, peakThreshold) * animationAlpha
 
     var curveColor: Int
         get() = renderer.curveColor

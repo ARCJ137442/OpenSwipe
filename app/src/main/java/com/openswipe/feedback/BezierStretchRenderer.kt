@@ -17,6 +17,10 @@ import com.openswipe.overlay.Edge
  */
 class BezierStretchRenderer(private val density: Float) {
 
+    companion object {
+        internal fun arrowOpacity(stretch: Float, peak: Float) = (stretch / peak.coerceAtLeast(1f)).coerceIn(0f, 1f)
+    }
+
     private val curvePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         color = Color.argb(80, 51, 51, 51)

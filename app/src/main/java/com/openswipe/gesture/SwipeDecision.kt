@@ -1,5 +1,8 @@
 package com.openswipe.gesture
 
+import com.openswipe.model.ActionNode
+import com.openswipe.model.PartitionConfig
+import com.openswipe.model.TriggerMode
 import com.openswipe.overlay.Edge
 import kotlin.math.abs
 
@@ -22,9 +25,17 @@ object SwipeDecision {
     }
 
     fun damped(inwardPx: Float, dampingFactor: Float): Float {
-        val damping = if (dampingFactor.isFinite() && dampingFactor > 0f) dampingFactor else 2f
-        return inwardPx / damping
+        return inwardPx / effectiveDamping(dampingFactor)
     }
+
+    internal fun effectiveDamping(factor: Float): Float = if (factor.isFinite() && factor > 0f) factor else 2f
+
+    internal fun secondaryThreshold(part: PartitionConfig, primaryThreshold: Float): Float? =
+        if (part.triggerMode == TriggerMode.SWIPE && part.secondary != ActionNode.NoAction) {
+            part.secondaryDistancePx.coerceAtLeast(primaryThreshold + 1f)
+        } else {
+            null
+        }
 
     /** Strictly greater than the threshold, matching the pilot contract. */
     fun passesSwipeThreshold(inwardPx: Float, dampingFactor: Float, thresholdPx: Float): Boolean =

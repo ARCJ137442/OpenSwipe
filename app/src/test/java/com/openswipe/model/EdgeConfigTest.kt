@@ -22,20 +22,38 @@ class EdgeConfigTest {
         }
     }
 
-    @Test fun resizeDiscardsTailAndRestoresPaletteDefaults() {
+    @Test fun resizeParksAndRestoresTheExactTail() {
         val original = EdgeConfig.defaults().getValue(Edge.LEFT).resized(4)
         assertEquals(listOf(0xCC333333,0xCC2F6FED,0xCC1FA37A,0xCCE08A2E).map { it.toInt() },
             original.partitions.map { it.color })
-        val modified = original.copy(partitions = original.partitions.map { it.copy(primary = ActionNode.Browser) })
-        val resized = modified.resized(1).resized(4)
-        assertEquals(ActionNode.Browser, resized.partitions.first().primary)
-        assertEquals(original.partitions.drop(1), resized.partitions.drop(1))
-        for (p in resized.partitions) {
+        val modified = original.updatePartition(2) {
+            it.copy(primary = ActionNode.Browser, enabled = false, touchDirectionOverride = TouchDirection.ANY_DIRECTION)
+        }
+        val shrunk = modified.resized(1)
+        assertEquals(modified.partitions.take(1), shrunk.partitions)
+        assertEquals(modified.partitions.drop(1), shrunk.parkedPartitions)
+        assertEquals(modified, shrunk.resized(3).resized(2).resized(4))
+        assertEquals(modified, shrunk.resized(4))
+        for (p in original.partitions) {
             assertEquals(0xCC, p.color ushr 24)
             assertEquals(120f, p.secondaryDistancePx, 0f)
             assertEquals(ActionNode.NoAction, p.secondary)
         }
         assertEquals(ActionNode.Home, EdgeConfig.defaults().getValue(Edge.BOTTOM).partitions.single().primary)
+    }
+
+    @Test fun compareAndSaveDoesNotOverwriteAnInterveningEdit() {
+        val before = EdgeConfig.defaults()
+        val left = before.getValue(Edge.LEFT)
+        val bottom = before.getValue(Edge.BOTTOM)
+        val edited = left.resized(2)
+        val unrelated = before + (Edge.BOTTOM to bottom.copy(enabled = false))
+        val expected = mapOf(Edge.LEFT to left)
+        val draft = mapOf(Edge.LEFT to edited)
+        assertEquals(unrelated + draft, mergeEdgeEdits(unrelated, expected, draft))
+        assertEquals(unrelated + draft, mergeEdgeEdits(unrelated + draft, expected, draft))
+        assertNull(mergeEdgeEdits(before + (Edge.LEFT to left.copy(enabled = false)), expected, draft))
+        assertNull(mergeEdgeEdits(unrelated, before, EdgeConfig.defaults()))
     }
 
     private fun rule(edge: Edge, start: Float, action: ActionNode, enabled: Boolean = true,

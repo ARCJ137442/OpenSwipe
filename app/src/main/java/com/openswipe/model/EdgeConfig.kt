@@ -2,19 +2,57 @@ package com.openswipe.model
 
 import com.openswipe.overlay.Edge
 
+enum class TouchDirection {
+    INWARD,
+    ANY_DIRECTION;
+
+    companion object {
+        val recommended = INWARD
+    }
+}
+
 data class PartitionConfig(
     val primary: ActionNode,
     val secondary: ActionNode = ActionNode.NoAction,
     val color: Int = 0xCC333333.toInt(),
-    val secondaryDistancePx: Float = 120f,
+    val secondaryDistancePx: Float = GestureDefaults.SECONDARY_DISTANCE_PX,
     val triggerMode: TriggerMode = TriggerMode.SWIPE,
     val enabled: Boolean = true,
-)
+    val touchDirectionOverride: TouchDirection? = null,
+) {
+    val touchDirection: TouchDirection get() = touchDirectionOverride ?: TouchDirection.recommended
 
-data class EdgeConfig(val edge: Edge, val enabled: Boolean, val partitions: List<PartitionConfig>) {
-    fun resized(count: Int): EdgeConfig = copy(partitions = List(count.coerceIn(1, limit(edge))) { index ->
-        partitions.getOrNull(index) ?: defaultPartition(edge, index)
-    })
+    companion object {
+        val SECONDARY_DISTANCE_RANGE = 31f..200f
+    }
+}
+
+data class EdgeConfig(
+    val edge: Edge,
+    val enabled: Boolean,
+    val partitions: List<PartitionConfig>,
+    val parkedPartitions: List<PartitionConfig> = emptyList(),
+    /** null = use the global trigger thickness; otherwise this edge owns its value. */
+    val triggerThicknessDp: Float? = null,
+) {
+    init {
+        require(partitions.isNotEmpty() && partitions.size + parkedPartitions.size <= limit(edge))
+    }
+
+    /** Park the tail by index so raising the count restores the previous assignments. */
+    fun resized(count: Int): EdgeConfig {
+        val activeCount = count.coerceIn(1, limit(edge))
+        val slots = partitions + parkedPartitions
+        return copy(
+            partitions = List(activeCount) { index -> slots.getOrNull(index) ?: defaultPartition(edge, index) },
+            parkedPartitions = slots.drop(activeCount),
+        )
+    }
+
+    fun updatePartition(index: Int, transform: (PartitionConfig) -> PartitionConfig): EdgeConfig {
+        require(index in partitions.indices)
+        return copy(partitions = partitions.mapIndexed { i, part -> if (i == index) transform(part) else part })
+    }
 
     /** First integer coordinate at or beyond a normalized partition boundary. */
     fun pixelBoundary(index: Int, length: Int): Int {

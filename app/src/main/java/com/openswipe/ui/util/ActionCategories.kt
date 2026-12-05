@@ -13,6 +13,7 @@ fun actionCategories(actions: List<ActionNode> = ActionNode.allFixed()): List<Pa
             ActionNode.MediaPlayPause, ActionNode.MediaNext, ActionNode.MediaPrevious,
             ActionNode.VolumeUp, ActionNode.VolumeDown -> "媒体"
             ActionNode.Browser, ActionNode.Dialer, ActionNode.VoiceCommand, is ActionNode.LaunchApp -> "应用"
+            is ActionNode.HttpAction, is ActionNode.Notify -> "自定义"
         }
     }
     return listOf("系统导航", "系统设置", "面板", "媒体", "应用").map { it to grouped[it].orEmpty() }

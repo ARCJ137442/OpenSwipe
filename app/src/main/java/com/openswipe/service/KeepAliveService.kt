@@ -66,6 +66,7 @@ class KeepAliveService : Service() {
 
         private fun notification(context: Context, enabled: Boolean): Notification {
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            // Only opening the notification by hand starts settings; service recovery never sends this intent.
             val open = PendingIntent.getActivity(context, 0,
                 Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP), flags)
             val change = PendingIntent.getBroadcast(context, 1,
