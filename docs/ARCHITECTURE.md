@@ -16,8 +16,8 @@ AccessibilityService
 
 - **服务**：`GestureAccessibilityService` 在 `onServiceConnected` 恢复已保存配置；窗口变化、息屏、服务中断都会取消在途会话。
 - **传感器**：每条边的活跃区段创建一个 `TYPE_ACCESSIBILITY_OVERLAY` 窗口；相邻活跃分区合并为一个 span，非活跃区段不接管。
-- **判定**：DOWN 绑定起点分区，整段会话使用该分区；移动越过 slop 后按方向/距离判定；未命中、无动作或取消则回放。
-- **回放**：手指抬起后，传感器短暂 `FLAG_NOT_TOUCHABLE`，等两帧让窗口事务生效，再用 `dispatchGesture` 注入；点击固定 10 ms，拖动按原始时长。
+- **判定**：DOWN 绑定起点分区，整段会话使用该分区；移动越过 slop 后按方向/距离判定；未命中、无动作或取消后按 `ReplayPolicy` 决定是否回放。
+- **回放**：默认 `TAPS_ONLY`：点按回放，滑动未命中/回撤吞掉；可切到 `ALWAYS` 或 `NEVER`。需要回放时，手指抬起后传感器短暂 `FLAG_NOT_TOUCHABLE`，等两帧让窗口事务生效，再用 `dispatchGesture` 注入；点击固定 10 ms，拖动按原始时长。
 - **动作**：系统动作经无障碍 API；HTTP 在 IO 线程执行；通知走系统通道。动作失败只影响该动作。
 
 ## 2. 配置与状态

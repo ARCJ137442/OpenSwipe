@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.*
 import androidx.datastore.preferences.preferencesDataStore
 import com.openswipe.diag.Diag
 import com.openswipe.gesture.GestureConfig
+import com.openswipe.gesture.ReplayPolicy
 import com.openswipe.model.*
 import com.openswipe.overlay.Edge
 import com.openswipe.rule.RuleSerializer.toGestureRuleGraph
@@ -134,11 +135,14 @@ class OpenSwipeApp : Application() {
                 peakThreshold = (prefs[PEAK] ?: GestureDefaults.PEAK_PX).coerceIn(GestureDefaults.PEAK_RANGE),
                 navigationHintDismissed = prefs[HINT] ?: false,
                 developerOverlay = prefs[DEVELOPER_OVERLAY] ?: false,
+                replayPolicy = prefs[REPLAY_POLICY]?.let { stored ->
+                    runCatching { ReplayPolicy.valueOf(stored) }.getOrNull()
+                } ?: ReplayPolicy.recommended,
             ).also { config ->
                 val summary = config.edges.entries.joinToString(" ") {
                     "${it.key}:${it.value.partitions.size}/${if (it.value.enabled) "on" else "off"}"
                 }
-                Diag.note("config", "ready=${config.ready} readError=${config.configReadError} service=${config.serviceEnabled} width=${config.edgeTriggerWidthDp} height=${config.bottomTriggerHeightDp} $summary")
+                Diag.note("config", "ready=${config.ready} readError=${config.configReadError} service=${config.serviceEnabled} width=${config.edgeTriggerWidthDp} height=${config.bottomTriggerHeightDp} replay=${config.replayPolicy} $summary")
                 if (config.configReadError) Diag.w("Config", "stored config unreadable; using defaults: $summary")
             }
         })
@@ -199,6 +203,7 @@ class OpenSwipeApp : Application() {
     suspend fun updateDampingFactor(value: Float) = set(DAMPING, value.coerceIn(GestureDefaults.DAMPING_RANGE))
     suspend fun updateMinSwipeThreshold(value: Float) = set(MIN_SWIPE, value.coerceIn(GestureDefaults.MIN_SWIPE_RANGE))
     suspend fun updatePeakThreshold(value: Float) = set(PEAK, value.coerceIn(GestureDefaults.PEAK_RANGE))
+    suspend fun updateReplayPolicy(policy: ReplayPolicy) = set(REPLAY_POLICY, policy.name)
 
     /** Restore every gesture default in one atomic write. */
     suspend fun resetGestureDefaults() = settingsDataStore.edit {
@@ -207,6 +212,7 @@ class OpenSwipeApp : Application() {
         it[DAMPING] = GestureDefaults.DAMPING
         it[MIN_SWIPE] = GestureDefaults.MIN_SWIPE_PX
         it[PEAK] = GestureDefaults.PEAK_PX
+        it[REPLAY_POLICY] = ReplayPolicy.recommended.name
     }
     internal suspend fun updateWallpaperSurfaces(enabled: Boolean) = set(WALLPAPER_SURFACES, enabled)
     internal suspend fun updateDeveloperOverlay(enabled: Boolean) = set(DEVELOPER_OVERLAY, enabled)
@@ -225,6 +231,7 @@ class OpenSwipeApp : Application() {
         private val DAMPING = floatPreferencesKey("gesture_damping")
         private val MIN_SWIPE = floatPreferencesKey("min_swipe_threshold_px")
         private val PEAK = floatPreferencesKey("feedback_peak_px")
+        private val REPLAY_POLICY = stringPreferencesKey("replay_policy")
         private val WALLPAPER_SURFACES = booleanPreferencesKey("wallpaper_surfaces")
         private val DEVELOPER_OVERLAY = booleanPreferencesKey("developer_overlay")
         private val HIDE_FROM_RECENTS = booleanPreferencesKey("hide_from_recents")

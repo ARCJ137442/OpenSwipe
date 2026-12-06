@@ -3,6 +3,8 @@ package com.openswipe.ui.screen
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -14,9 +16,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import com.openswipe.OpenSwipeApp
 import com.openswipe.gesture.GestureConfig
+import com.openswipe.gesture.ReplayPolicy
 import com.openswipe.model.GestureDefaults
 import com.openswipe.service.GestureAccessibilityService
 import com.openswipe.ui.component.Form
@@ -47,10 +51,32 @@ internal fun SettingsScreen(app: OpenSwipeApp, config: GestureConfig, wallpaperS
             "反馈形状达到满幅的阻尼距离，只影响视觉，不改变动作判定。默认 200。") {
             app.save { app.updatePeakThreshold(it) }
         }
+        SectionTitle("未命中回放", "手势没有命中动作时，是否把原始触摸交给下层应用。点按指没有移动超过系统触摸阈值的触摸。")
+        Column(Modifier.selectableGroup()) {
+            for (policy in listOf(ReplayPolicy.TAPS_ONLY, ReplayPolicy.ALWAYS, ReplayPolicy.NEVER)) {
+                val label = when (policy) {
+                    ReplayPolicy.TAPS_ONLY -> "只回放点按"
+                    ReplayPolicy.ALWAYS -> "总是回放"
+                    ReplayPolicy.NEVER -> "从不回放"
+                }
+                val help = when (policy) {
+                    ReplayPolicy.TAPS_ONLY ->
+                        "条带内的点按（如输入法边缘按键）仍交给下层；滑动未命中或回撤时不回放，避免手势被重放一次。"
+                    ReplayPolicy.ALWAYS ->
+                        "点按和未命中的滑动都交给下层。更接近完全透传，但滑动失败时可能被重放一次。"
+                    ReplayPolicy.NEVER ->
+                        "条带内所有未命中触摸都由 OpenSwipe 吞掉。输入法边缘按键也会失效，只在确定不需要透传时使用。"
+                }
+                ChoiceRow(label, config.replayPolicy == policy, true, help,
+                    summary = if (policy == ReplayPolicy.recommended) "推荐" else null) {
+                    app.save { app.updateReplayPolicy(policy) }
+                }
+            }
+        }
         TextButton(onClick = {
             app.save { app.resetGestureDefaults() }
             Toast.makeText(context, "已恢复手势默认值", Toast.LENGTH_SHORT).show()
-        }) { Text("恢复全局识别默认值（未单独设置的边缘使用 20/10dp；阻尼 2 / 短滑 30 / 峰值 200）") }
+        }) { Text("恢复全局识别默认值（未单独设置的边缘使用 20/10dp；阻尼 2 / 短滑 30 / 峰值 200 / 回放=只点按）") }
         HorizontalDivider()
         SectionTitle("动作反馈")
         SettingToggle("边缘视觉反馈", config.feedbackEnabled,

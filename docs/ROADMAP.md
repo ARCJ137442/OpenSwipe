@@ -18,6 +18,11 @@ GitHub Release: <https://github.com/ARCJ137442/OpenSwipe/releases/tag/v1.3.0>
 - [x] 配置 v3（旧版读取安全失败、不覆盖）
 - 已知边界见 [KNOWN-LIMITATIONS.md](../KNOWN-LIMITATIONS.md)
 
+## 1.3.1 — 回放策略修正（已发布，2026-12-06）
+
+- [x] **未命中回放策略**：默认只回放点按；滑动未命中/回撤不回放，避免手势被重放一次；可选择总是回放或从不回放。
+- 这是一次默认行为修正，不是新触发能力；旧行为可通过「总是回放」恢复。
+
 ## 1.4.0 — 统一手势引擎（下一开发线）
 
 设计契约：[plan/GESTURE-TRIGGER-MODEL.md](plan/GESTURE-TRIGGER-MODEL.md)。实现顺序按 R1 → R7；每项完成时勾选并写明验收证据。
@@ -33,7 +38,7 @@ GitHub Release: <https://github.com/ARCJ137442/OpenSwipe/releases/tag/v1.3.0>
 ### 1.4.0 完成定义
 
 - 旧配置迁移后行为等价；无损坏数据被覆盖。
-- 默认体验与 1.3.0 一致；新增能力不强迫用户二选一，都以“推荐默认 + 可配置”提供。
+- 默认体验与 1.3.1 大体一致；新增能力不强迫用户二选一，都以“推荐默认 + 可配置”提供。
 - 文档同步：ARCHITECTURE 的边界、KNOWN-LIMITATIONS、CHANGELOG、本路线图状态。
 
 ## 后续候选（未排期）

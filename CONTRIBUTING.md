@@ -9,9 +9,11 @@ This project follows [Semantic Versioning 2.0.0](https://semver.org/).
 - **PATCH** — bug fixes only; no new capability.
 
 `versionCode` increases by one for every shipped build; `versionName` is `MAJOR.MINOR.PATCH`.
-**1.3.0** (`versionCode` 5) was released on 2026-12-05. The next development line is **1.4.0**; the last mature line before it is 1.3.0.
+**1.3.1** (`versionCode` 6) was released on 2026-12-06. The next development line is **1.4.0**; the last mature line before it is 1.3.1.
 
 When a feature and a fix ship together, the feature determines the minor bump. Do not label a feature release as a patch.
+
+Adding an option that only makes an existing behavior configurable is usually a **PATCH**, not a MINOR: the default may change to fix an undesirable behavior, but the previous behavior stays reachable. Use MINOR only when the change introduces a genuinely new user-visible capability (a new trigger kind, action type, or config axis) rather than a preference over existing behavior. Record the reasoning in the CHANGELOG entry.
 
 ## Conventional Commits
 
