@@ -4,9 +4,9 @@
 
 ## 当前状态
 
-- 已发布 **1.3.0**（2026-12-05，`versionCode 5`）。`main` 是交付线；`dev` 是集成线。
+- 已发布 **1.3.1**（2026-12-06，`versionCode 6`）：未命中回放默认只回放点按。`main` 是交付线；`dev` 是集成线。
 - 下一开发线 **1.4.0**：统一触发模型，设计契约在 [docs/plan/GESTURE-TRIGGER-MODEL.md](docs/plan/GESTURE-TRIGGER-MODEL.md)，状态在 [docs/ROADMAP.md](docs/ROADMAP.md)。
-- 1.3.0 已可日常使用；不要为了重构把已修好的触摸接收/回放路径改回旧形态。
+- 1.3.1 已可日常使用；不要为了重构把已修好的触摸接收/回放路径改回旧形态。
 
 ## 构建与验证
 
@@ -16,7 +16,7 @@
 ```
 
 - JDK 21、Android SDK 35；`local.properties` 由本机提供，不提交。
-- 当前测试基线：50 项 JVM 测试；新增/修改判定逻辑必须补纯 JVM 测试。
+- 当前测试基线：54 项 JVM 测试；新增/修改判定逻辑必须补纯 JVM 测试。
 - 发布前跑 lintVital（`assembleRelease` 会触发），并记录 APK 的 SHA-256 与版本号。
 
 ## 架构入口

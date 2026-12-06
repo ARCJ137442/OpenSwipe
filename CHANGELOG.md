@@ -3,11 +3,19 @@
 All notable changes to OpenSwipe are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/); versioning: [SemVer](https://semver.org/).
 
-## [Unreleased]
+## [1.3.1] - 2026-12-06
+
+### Fixed
+
+- A swipe that fails to settle an action no longer gets replayed to the app below. Previously a swipe that was retracted or too short could be injected a second time, which looked like the gesture fired twice.
 
 ### Added
 
-- Unhandled-touch replay policy (1.4.0 development): default **taps only**; a swipe that fails to settle an action is swallowed instead of being replayed. `Always replay` and `Never replay` remain selectable in settings.
+- Unmatched-touch replay policy in advanced settings: **taps only** (default), always replay (previous behaviour), never replay. Taps inside a trigger band, such as IME edge keys, are still replayed by default.
+
+### Changed
+
+- Default behaviour is now taps-only. Users who need full pass-through can select “always replay”; the previous behaviour is therefore recoverable without a config migration.
 
 ## [1.3.0] - 2026-12-05
 
