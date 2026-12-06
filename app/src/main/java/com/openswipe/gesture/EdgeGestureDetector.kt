@@ -115,9 +115,18 @@ internal class EdgeGestureDetector(
                     listener.release(this, outcome.action)
                 }
                 PartitionSession.Outcome.Replay -> {
-                    Diag.i("Touch", "$edge UP replay dx=${dx.toInt()} dy=${dy.toInt()}")
-                    listener.debug(edge, point.x, point.y, "REPLAY", "dx=${dx.toInt()}")
-                    listener.replay(this, source, active.trace.replay(event.eventTime))
+                    val touch = active.trace.replay(event.eventTime)
+                    if (!config.replayPolicy.allows(touch)) {
+                        val kind = if (touch is TouchReplay.Tap) "tap" else "trail"
+                        Diag.i("Touch", "$edge UP swallowed $kind policy=${config.replayPolicy} dx=${dx.toInt()} dy=${dy.toInt()}")
+                        listener.debug(edge, point.x, point.y, "SWALLOW", "policy=${config.replayPolicy} $kind")
+                        listener.cancelled(this)
+                    } else {
+                        val kind = if (touch is TouchReplay.Tap) "tap" else "trail"
+                        Diag.i("Touch", "$edge UP replay $kind dx=${dx.toInt()} dy=${dy.toInt()}")
+                        listener.debug(edge, point.x, point.y, "REPLAY", "dx=${dx.toInt()}")
+                        listener.replay(this, source, touch)
+                    }
                 }
                 PartitionSession.Outcome.Discard -> {
                     Diag.w("Touch", "$edge UP discarded")

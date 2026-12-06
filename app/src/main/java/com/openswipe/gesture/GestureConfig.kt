@@ -21,6 +21,7 @@ data class GestureConfig(
     val feedbackEnabled: Boolean = true,
     val navigationHintDismissed: Boolean = false,
     val developerOverlay: Boolean = false,
+    val replayPolicy: ReplayPolicy = ReplayPolicy.recommended,
 ) {
     /** Keep capturing with saved defaults if storage reports an error: a silent "all dead" state is worse. */
     internal val capturesEdges get() = ready && serviceEnabled

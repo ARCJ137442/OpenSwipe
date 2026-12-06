@@ -164,7 +164,9 @@ class GestureEngine(
         if (!force && current == next) return
         cancelActiveSession()
         val recognitionChanged = current.dampingFactor != next.dampingFactor ||
-            current.minSwipeThresholdPx != next.minSwipeThresholdPx || current.peakThreshold != next.peakThreshold
+            current.minSwipeThresholdPx != next.minSwipeThresholdPx ||
+            current.peakThreshold != next.peakThreshold ||
+            current.replayPolicy != next.replayPolicy
         current = next
         Diag.i("Engine", "apply ready=${next.ready} service=${next.serviceEnabled} readError=${next.configReadError} " +
             "uiForeground=$uiActive damping=${next.dampingFactor} threshold=${next.minSwipeThresholdPx}")
@@ -351,6 +353,7 @@ class GestureEngine(
         "DETECTED" -> Color.GREEN
         "ACTION" -> Color.BLUE
         "REPLAY" -> Color.rgb(255, 165, 0)
+        "SWALLOW" -> Color.rgb(255, 152, 0)
         "DISCARD", "CANCEL" -> Color.RED
         else -> Color.GRAY
     }

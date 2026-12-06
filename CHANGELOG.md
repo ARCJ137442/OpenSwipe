@@ -3,6 +3,12 @@
 All notable changes to OpenSwipe are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/); versioning: [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Unhandled-touch replay policy (1.4.0 development): default **taps only**; a swipe that fails to settle an action is swallowed instead of being replayed. `Always replay` and `Never replay` remain selectable in settings.
+
 ## [1.3.0] - 2026-12-05
 
 ### Added

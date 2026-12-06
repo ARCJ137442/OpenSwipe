@@ -52,10 +52,10 @@ swipe / nudge
       ↓
 back, home, recents, launch app, HTTP, notification…
       ↓
-no match → best-effort replay to the app below
+no match → tap replay; failed swipe is not replayed (configurable)
 ```
 
-OpenSwipe creates edge sensor bands through Android's accessibility service and settles an action when the finger lifts. Touches that do not match a gesture are replayed rather than swallowed forever. Replay is a best-effort reconstruction, not native pass-through; see [known limitations](KNOWN-LIMITATIONS.md).
+OpenSwipe creates edge sensor bands through Android's accessibility service and settles an action when the finger lifts. By default only taps are replayed; a failed swipe is not replayed a second time. Replay is a best-effort reconstruction, not native pass-through; see [known limitations](KNOWN-LIMITATIONS.md).
 
 ## Features
 
@@ -70,6 +70,7 @@ OpenSwipe creates edge sensor bands through Android's accessibility service and 
 | **Feedback** | Follow-finger Bézier stretch, segment colors, sound, and vibration |
 | **Diagnostics** | Developer overlay, live runtime log, self-test injection; gestures also work inside the app |
 | **Background** | Optional “hide from Recents”; the service still obeys system background policy |
+| **Unmatched replay** | Default taps-only; failed/retracted swipes are not replayed; always/never selectable |
 
 ## Quick start
 
@@ -90,7 +91,7 @@ OpenSwipe creates edge sensor bands through Android's accessibility service and 
 
 ## Known limitations
 
-- Non-gesture touches inside a band use best-effort replay, not native Android pass-through; IME edge keys and very fast repeated taps may see latency or occasional loss.
+- Non-gesture touches inside a band default to tap replay; failed/retracted swipes are not replayed, while IME edge keys still are. Switch to always/never in settings; replay is not native Android pass-through, and very fast repeated taps may see latency or occasional loss.
 - System navigation, OEM background restrictions, and IME behavior vary by device; the diagnostics help, but the project cannot guarantee identical behavior on every ROM.
 - The current release does not yet have action bundles or arbitrary distance slices, and partition count has a temporary cap; 1.4.0 unifies the trigger model and removes fixed enumeration caps under [roadmap](docs/ROADMAP.md) R1–R5.
 

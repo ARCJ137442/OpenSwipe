@@ -108,7 +108,7 @@ internal fun PartitionControls(
 }
 
 @Composable
-private fun ChoiceRow(label: String, selected: Boolean, enabled: Boolean, help: String, summary: String? = null, onClick: () -> Unit) {
+internal fun ChoiceRow(label: String, selected: Boolean, enabled: Boolean, help: String, summary: String? = null, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(Modifier.weight(1f).heightIn(min = 48.dp)
             .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
